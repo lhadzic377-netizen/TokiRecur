@@ -363,6 +363,36 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
 
     # ── Actions ────────────────────────────────────────────────────────
 
+    # The launcher's own key actions. Textual checks the App's PRIORITY
+    # bindings before any screen's bindings, so a modal could not claim
+    # a key the launcher had marked priority: "m" toggled the launcher's
+    # mode behind the public-server screen instead of copying the model
+    # id, "s" opened another settings screen on top of the modal, and
+    # "1".."9" moved the list the modal was covering.
+    _APP_KEY_ACTIONS = (
+        "move",
+        "jump",
+        "switch",
+        "back",
+        "pin",
+        "launch",
+        "toggle_mode",
+        "settings",
+        "public_server",
+        "toggle_tap",
+    )
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
+        """The launcher's own keys stay quiet while a modal is up.
+
+        ``check_action`` returning False does not swallow the key: the
+        binding is skipped and the key falls through to the screen that
+        is actually open, which is what a modal wants.
+        """
+        if action in self._APP_KEY_ACTIONS and len(self.screen_stack) > 1:
+            return False
+        return True
+
     def action_move(self, delta: int) -> None:
         if self.focus_pane == "launchers":
             # One more row than there are apps: the public server.
@@ -1782,6 +1812,12 @@ class PublicServerScreen(ModalScreen[None]):
         Binding("u", "copy_openai_link", "Copy OpenAI link", show=False),
         Binding("a", "copy_anthropic_link", "Copy Anthropic link", show=False),
         Binding("g", "copy_google_link", "Copy Google link", show=False),
+        Binding("k", "copy_api_key", "Copy API key", show=False),
+        # "m" is the launcher's mode toggle, but the app stops acting
+        # behind a modal (see LauncherApp.check_action), so it is free
+        # here. "i" (id) is an alias for the same thing.
+        Binding("m", "copy_model_id", "Copy model id", show=False),
+        Binding("i", "copy_model_id", "Copy model id", show=False),
     ]
 
     DEFAULT_CSS = """
@@ -1891,7 +1927,8 @@ class PublicServerScreen(ModalScreen[None]):
         row("Google generate", f"POST {srv.google_base}/models/{srv.model}:generateContent")
         row("Google stream", f"POST {srv.google_base}/models/{srv.model}:streamGenerateContent")
         out.append("\n  u OpenAI link · a Anthropic link · g Google link · "
-                   "c all credentials · esc close (stops tunnel)\n",
+                   "k API key · m model id\n"
+                   "  c all credentials · esc close (stops tunnel)\n",
                    style="dim")
         out.append("  anyone with the key can use this machine while it is open\n",
                    style="dim")
@@ -1994,6 +2031,27 @@ class PublicServerScreen(ModalScreen[None]):
         if self._server is None:
             return
         self._copy(self._server.google_base, "Google base URL")
+
+    def action_copy_api_key(self) -> None:
+        """The bearer token on its own.
+
+        This is the one field a custom-endpoint form asks for by
+        itself, and it is the one a person cannot retype from the
+        screen without copying it - so it gets its own key.
+        """
+        if self._server is None:
+            return
+        self._copy(self._server.api_key, "API key")
+
+    def action_copy_model_id(self) -> None:
+        """The model id on its own.
+
+        The form asks for the model too, and it has to match what the
+        daemon serves - which is not the registry's name.
+        """
+        if self._server is None:
+            return
+        self._copy(self._server.model, "Model id")
 
     def action_close(self) -> None:
         self._stop_tunnel()

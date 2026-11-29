@@ -94,6 +94,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   has wrong shape"; the doctor now says that, names the tensor, and
   points at the fix instead of "llama-server could not load the model
   file".
+- **The public-server screen can copy the API key and the model id on
+  their own.** `k` copies the bearer token, `m` the model id; before,
+  the only way to get either was the whole credentials block, which is
+  not pasteable into a single field of a custom-endpoint form.
+- **The launcher's own keys no longer act behind a modal.** Textual
+  checks the App's *priority* bindings before any screen's bindings, so
+  while the public-server screen was up, `m` toggled the launcher's
+  mode, `s` opened another settings screen on top, and `1`..`9` moved
+  the list the modal was covering - and `m` could not copy the model id
+  because the app had already taken the key. The app now stands down
+  while a modal is up, and the key falls through to the modal that is
+  actually open.
 - **Hermes no longer gets stuck on a dead, numbered `llamacpp` alias.**
   A stale `providers.llamacpp-0` with `name: llamacpp` pointed at a dead
   daemon port; hermes resolves by name in config order, so it won over
