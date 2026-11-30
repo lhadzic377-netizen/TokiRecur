@@ -25,6 +25,7 @@
 <link rel="stylesheet" href="/landing.css?v=1">
 <link rel="stylesheet" href="/splash-cursor.css">
 <link rel="stylesheet" href="/liquid-chrome.css">
+<link rel="stylesheet" href="/redesign.css">
 <noscript><style>.{ opacity: 1 !important; transform: none !important; }</style></noscript>
 <script src="/head.js"></script>
 </head>
@@ -221,7 +222,7 @@
     </div>
     <ul class="l-package-grid">
       <li class="l-panel">
-        <!--DIAGRAM:dg-cache-->
+        <img src="/img/launcher-live.webp" alt="The Toki Recur launcher with its model and harness list" width="1302" height="701" loading="lazy">
         <h3>Drop-in cache</h3>
         <p>Point any OpenAI-compatible client at the toki daemon. Prompts that share a prefix return instantly.</p>
       </li>
@@ -456,6 +457,28 @@
         x86_64 or aarch64 device running Linux, macOS or Windows, with whatever GPU backend your
         llama-server build has.</p>
     </div>
+    <div class="os-cards">
+      <article class="os-card">
+        <span class="pill pill--ok">stable</span>
+        <p class="os-name">Linux</p>
+        <p class="os-arch">x86_64 · aarch64</p>
+        <ul><li>CUDA</li><li>ROCm</li><li>SYCL</li><li>OpenVINO</li><li>Vulkan</li><li>CPU</li></ul>
+      </article>
+      <article class="os-card">
+        <span class="pill pill--ok">stable</span>
+        <p class="os-name">macOS</p>
+        <p class="os-arch">x86_64 · arm64</p>
+        <ul><li>Metal</li><li>one universal build</li><li>CPU with -ngl 0</li></ul>
+      </article>
+      <article class="os-card">
+        <span class="pill pill--beta">beta</span>
+        <p class="os-name">Windows</p>
+        <p class="os-arch">x86_64 · aarch64</p>
+        <ul><li>CUDA</li><li>SYCL</li><li>Vulkan</li><li>ROCm/HIP</li><li>OpenVINO</li><li>CPU</li></ul>
+      </article>
+    </div>
+    <details>
+      <summary>Full backend matrix</summary>
     <div class="l-matrix-scroll" tabindex="0" role="region" aria-label="Platform and backend matrix">
       <table>
         <thead>
@@ -490,6 +513,7 @@
         </tbody>
       </table>
     </div>
+    </details>
     <p class="l-matrix-note">GPU installs verify the vendor runtime before reporting success, and CUDA, ROCm,
       SYCL, Vulkan and OpenVINO installs also run <code>llama-server --list-devices</code> and print the
       device line. If no device enumerates, the install warns loudly instead of silently
@@ -519,23 +543,23 @@
       <h2 >Install and run.</h2>
       <p class="section-sub">Nothing is preinstalled. Clone, run the installer, pull one model, open the launcher.</p>
     </div>
-    <div class="l-quick-grid">
-      <div>
-        <p class="code-label">macOS / Linux</p>
-        <pre class="code"><code>git clone https://github.com/lhadzic377-netizen/TokiRecur.git
+    <div class="quick-tabs" role="tablist" aria-label="Install on your OS">
+      <button type="button" class="quick-tab" id="qt-unix" role="tab" aria-selected="true" aria-controls="qp-unix" tabindex="0">macOS / Linux</button>
+      <button type="button" class="quick-tab" id="qt-win" role="tab" aria-selected="false" aria-controls="qp-win" tabindex="-1">Windows</button>
+    </div>
+    <div class="quick-panel table-wrap" id="qp-unix" role="tabpanel" aria-labelledby="qt-unix" tabindex="0">
+      <pre class="code"><code>git clone https://github.com/lhadzic377-netizen/TokiRecur.git
 cd TokiRecur
 ./install.sh
 toki model pull Qwen/Qwen3-4B-GGUF --use
 toki</code></pre>
-      </div>
-      <div>
-        <p class="code-label">Windows (cmd or PowerShell)</p>
-        <pre class="code"><code>git clone https://github.com/lhadzic377-netizen/TokiRecur.git
+    </div>
+    <div class="quick-panel table-wrap" id="qp-win" role="tabpanel" aria-labelledby="qt-win" tabindex="0" hidden>
+      <pre class="code"><code>git clone https://github.com/lhadzic377-netizen/TokiRecur.git
 cd TokiRecur
 install.bat
 toki model pull Qwen/Qwen3-4B-GGUF --use
 toki</code></pre>
-      </div>
     </div>
     <div class="l-quick-update">
       <div class="l-quick-update-copy">
@@ -628,6 +652,7 @@ toki</code></pre>
         data-momentum="1" data-shading="1" data-glow="0"
         data-quality="high" data-click-splash="true" data-intro="true"
         data-contained="false"></script>
+<script src="/components.js" defer></script>
 <script src="/liquid-chrome.js" defer
         data-liquid-chrome="#hero-chrome" data-color="#ffd60f"
         data-speed="0.2" data-amplitude="0.3" data-frequency-x="3"

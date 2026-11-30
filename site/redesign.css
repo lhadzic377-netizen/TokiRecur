@@ -1,0 +1,490 @@
+/* Landing-page design pass.
+ *
+ * Loaded after landing.css. The old page was competent but monotonous:
+ * the same split header on every section, an eyebrow above each one, two
+ * consecutive data tables, hand-built wireframe diagrams, and numbers in
+ * proportional type. This file keeps the real content and the two WebGL
+ * effects and changes the presentation: one accent, one radius scale,
+ * distinct section families, real product imagery, and data that reads
+ * like an instrument rather than a spreadsheet.
+ */
+
+:root {
+  --ink: #f4f5f7;
+  --muted: #a2abb8;
+  --line: rgba(255, 255, 255, 0.11);
+  --panel: #10151d;
+  --panel-hi: #151b25;
+  --signal: #ffd60f;
+  --signal-soft: rgba(255, 214, 15, 0.12);
+  --radius: 14px;
+  --radius-sm: 8px;
+}
+
+/* Type: balanced lines, real weights, tabular data. */
+h1, h2, h3, h4 {
+  text-wrap: balance;
+}
+
+.l-hero h1, .l-steps-head h2, .l-bench-head h2, .l-matrix-head h2,
+.l-package-head h2, .l-quick-head h2, .l-statement-line {
+  font-weight: 620;
+  letter-spacing: -0.045em;
+  line-height: 1.02;
+}
+
+.num, code, pre, kbd, th, td, .bench-tab, .grade, .pill, .l-proof-cell dd {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A single, quiet grain layer. Fixed and pointer-events-none so it never
+   repaints a scrolling container. */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+  opacity: 0.035;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.8'/%3E%3C/svg%3E");
+}
+
+/* Eyebrows were on every section. Keep the hero's; the rest become quiet
+   margin markers that do not compete with the headline. */
+.overline, .l-bench-head .overline, .l-matrix-head .overline,
+.toke-tag, .code-label {
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  font-weight: 650;
+  color: var(--muted);
+  border: 0;
+  background: none;
+  padding: 0;
+}
+
+.l-bench-head .overline::before, .l-matrix-head .overline::before {
+  content: "";
+  display: inline-block;
+  width: 22px;
+  height: 1px;
+  margin-right: 9px;
+  vertical-align: middle;
+  background: var(--signal);
+}
+
+/* Kill the repeated split-header: the explainer now sits under the
+   headline in one column, with a real max measure. */
+.l-steps-head, .l-bench-head, .l-matrix-head, .l-package-head, .l-quick-head {
+  display: block;
+  max-width: 880px;
+}
+
+.l-steps-head .section-sub, .l-bench-head .section-sub,
+.l-matrix-head .section-sub, .l-package-head .section-sub,
+.l-quick-head .section-sub {
+  margin-top: 18px;
+  max-width: 60ch;
+  margin-left: 0;
+}
+
+/* ── hero: one fact row, tighter rhythm ─────────────────────────────── */
+.l-hero h1 {
+  font-size: clamp(2.6rem, 4.6vw, 4.4rem);
+  line-height: 1.04;
+}
+
+.l-hero-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+
+.l-hero-facts li {
+  max-width: none;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* ── proof band: an instrument readout, not four equal cells ────────── */
+.l-proof-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1px;
+  background: var(--line);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.l-proof-cell {
+  background: #0b1017;
+  padding: 22px 22px 20px;
+  border-right: 0;
+}
+
+.l-proof-cell .num {
+  font-size: clamp(1.9rem, 3.4vw, 3.1rem);
+  font-weight: 620;
+  letter-spacing: -0.05em;
+  line-height: 1;
+  color: var(--ink);
+}
+
+.l-proof-cell:nth-child(3) .num { color: var(--signal); }
+
+.l-proof-cell dt {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* ── statement: full-width typographic moment ───────────────────────── */
+.l-statement {
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.l-statement-line {
+  font-size: clamp(2rem, 5vw, 4.4rem);
+  font-weight: 600;
+  letter-spacing: -0.045em;
+}
+
+/* ── mechanism / steps: number as the visual anchor ─────────────────── */
+.l-steps-row li {
+  border-top: 1px solid var(--line);
+  padding: 20px 0;
+}
+
+.l-steps-row li::before {
+  content: attr(data-n);
+  font-size: clamp(1.8rem, 3vw, 2.7rem);
+  font-weight: 680;
+  letter-spacing: -0.06em;
+  color: var(--signal);
+  opacity: 0.8;
+  width: 76px;
+  flex: 0 0 76px;
+}
+
+.l-steps-row li .body {
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+
+.l-steps-row li strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* ── benchmarks: lead with the headline number ──────────────────────── */
+.bench-picker {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: linear-gradient(180deg, #10151d, #0b1017);
+  overflow: hidden;
+}
+
+.bench-tabs {
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+
+.bench-tab {
+  border-radius: 999px;
+  padding: 8px 15px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 560;
+  transition: color 180ms ease, background 180ms ease, border-color 180ms ease;
+}
+
+.bench-tab:hover { color: var(--ink); background: rgba(255,255,255,0.04); }
+.bench-tab:active { transform: translateY(1px); }
+
+.bench-tab.active {
+  color: #0a0d12;
+  background: var(--signal);
+  border-color: var(--signal);
+  font-weight: 650;
+}
+
+/* The 6-column table stays (it is real data) but reads as a scoreboard. */
+.bench-panel table { width: 100%; }
+
+.bench-panel th {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 600;
+  padding: 14px 16px;
+}
+
+.bench-panel td {
+  padding: 13px 16px;
+  font-size: 14px;
+  border-top: 1px solid rgba(255,255,255,0.055);
+}
+
+.bench-panel tbody tr { transition: background 160ms ease; }
+.bench-panel tbody tr:hover { background: rgba(255,214,15,0.045); }
+
+.bench-panel td:nth-child(3), .bench-panel td:nth-child(4) {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* A small bar behind the hit rate, filled by components.js from the cell's
+   own number. Nothing is invented: the bar is the same datum. */
+.bench-panel td:nth-child(4) {
+  background-image: linear-gradient(90deg, var(--signal-soft) var(--bar, 0%), transparent var(--bar, 0%));
+  background-repeat: no-repeat;
+  background-size: 100% 2px;
+  background-position: 0 100%;
+}
+
+.grade {
+  border-radius: 5px;
+  font-weight: 700;
+  font-size: 12px;
+  min-width: 27px;
+  text-align: center;
+  padding: 3px 6px;
+  display: inline-block;
+}
+
+/* ── platforms: three OS cards instead of a spreadsheet ─────────────── */
+.os-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin: 26px 0 18px;
+}
+
+.os-card {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 24px;
+  overflow: hidden;
+  transition: transform 220ms cubic-bezier(0.16,1,0.3,1), border-color 220ms ease;
+}
+
+.os-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(255,214,15,0.38);
+}
+
+.os-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(420px circle at var(--mx, 50%) var(--my, 0%), rgba(255,214,15,0.09), transparent 60%);
+  opacity: 0;
+  transition: opacity 220ms ease;
+  pointer-events: none;
+}
+
+.os-card:hover::after { opacity: 1; }
+
+.os-card .os-name {
+  font-size: 22px;
+  font-weight: 620;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+}
+
+.os-card .os-arch {
+  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--muted);
+  margin-top: 5px;
+}
+
+.os-card ul {
+  list-style: none;
+  margin: 18px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.os-card li {
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 4px 8px;
+  background: rgba(255,255,255,0.02);
+}
+
+.os-card .pill { position: absolute; top: 22px; right: 22px; }
+
+.l-matrix details {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+
+.l-matrix details summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+  list-style: none;
+}
+
+.l-matrix details summary::after {
+  content: " +";
+  color: var(--signal);
+}
+
+.l-matrix details[open] summary::after { content: " −"; }
+
+.l-matrix details .l-matrix-scroll { margin-top: 18px; }
+
+/* ── package: real imagery, asymmetric bento ────────────────────────── */
+.l-package-grid {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr 1fr;
+  gap: 14px;
+}
+
+.l-package-grid .l-panel {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  min-height: 260px;
+}
+
+.l-package-grid .l-panel:first-child {
+  grid-row: span 2;
+  padding: 0 0 24px;
+  overflow: hidden;
+}
+
+.l-package-grid .l-panel:first-child img {
+  width: 100%;
+  max-height: 330px;
+  object-fit: contain;
+  object-position: top center;
+  display: block;
+  background: #080b11;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 22px;
+  transition: transform 600ms cubic-bezier(0.16,1,0.3,1);
+}
+
+.l-package-grid .l-panel:first-child h3,
+.l-package-grid .l-panel:first-child p {
+  padding: 0 24px;
+}
+
+.l-package-grid .l-panel:first-child:hover img { transform: scale(1.025); }
+
+.l-package-grid .l-panel--wide {
+  grid-column: span 2;
+  min-height: 200px;
+}
+
+.l-package-grid .l-panel h3 {
+  font-size: 17px;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+  margin-bottom: 8px;
+}
+
+.l-package-grid .l-panel p {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
+  max-width: 46ch;
+}
+
+.l-package-grid .dg { margin-top: auto; }
+
+/* ── quick start: one tabbed terminal ───────────────────────────────── */
+.quick-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.quick-tab {
+  font: 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 10px 14px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  cursor: pointer;
+}
+
+.quick-tab[aria-selected="true"] {
+  color: var(--ink);
+  background: var(--panel-hi);
+  border-color: rgba(255,214,15,0.4);
+}
+
+.quick-panel pre {
+  border-radius: 0 var(--radius) var(--radius) var(--radius);
+  margin: 0;
+}
+
+/* ── buttons: one shape, tactile feedback ───────────────────────────── */
+.btn, .btn-nav, .copy, .bench-tab, .quick-tab {
+  transition: transform 160ms ease, background 180ms ease, color 180ms ease, border-color 180ms ease;
+}
+
+.btn:active, .btn-nav:active, .copy:active { transform: translateY(1px); }
+
+.btn.primary {
+  border-radius: 999px;
+  color: #0a0d12;
+  background: var(--signal);
+  font-weight: 650;
+}
+
+.btn.primary:hover { background: #ffe14e; }
+
+.btn.ghost {
+  border-radius: 999px;
+  border-color: var(--line);
+}
+
+/* ── footer: stop the link farm feel ────────────────────────────────── */
+.site-footer .footer-links {
+  justify-content: flex-end;
+}
+
+/* ── responsive fallbacks, declared per section ─────────────────────── */
+@media (max-width: 900px) {
+  .l-proof-row { grid-template-columns: repeat(2, 1fr); }
+  .os-cards { grid-template-columns: 1fr; }
+  .l-package-grid { grid-template-columns: 1fr; }
+  .l-package-grid .l-panel:first-child { grid-row: auto; min-height: 240px; }
+  .l-package-grid .l-panel--wide { grid-column: auto; }
+  .l-hero-facts { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
