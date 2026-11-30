@@ -37,6 +37,8 @@ PUBLIC_FILES = (
     "mechanism.js",
     "motion.js",
     "tui.js",
+    "splash-cursor.js",
+    "splash-cursor.css",
     "favicon.png",
     "favicon.ico",
     "favicon.svg",
