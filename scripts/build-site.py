@@ -39,6 +39,8 @@ PUBLIC_FILES = (
     "tui.js",
     "splash-cursor.js",
     "splash-cursor.css",
+    "liquid-chrome.js",
+    "liquid-chrome.css",
     "favicon.png",
     "favicon.ico",
     "favicon.svg",

@@ -24,6 +24,7 @@
 <link rel="stylesheet" href="/style.css?v=65">
 <link rel="stylesheet" href="/landing.css?v=1">
 <link rel="stylesheet" href="/splash-cursor.css">
+<link rel="stylesheet" href="/liquid-chrome.css">
 <noscript><style>.{ opacity: 1 !important; transform: none !important; }</style></noscript>
 <script src="/head.js"></script>
 </head>
@@ -54,6 +55,9 @@
 
   <!-- ── 1 · the hero ─────────────────────────────────────────────────── -->
   <section class="l-hero">
+    <div class="liquid-chrome" id="hero-chrome" aria-hidden="true">
+      <canvas class="liquid-chrome__canvas"></canvas>
+    </div>
     <div class="l-hero-copy">
       <p class="kicker reveal"><span class="accent">Local LLM inference</span> · drop-in prefix caching for llama.cpp</p>
       <h1 class="reveal">Reuse the KV cache.<br>Stop recomputing<br><span class="accent">the same context twice.</span></h1>
@@ -624,5 +628,12 @@ toki</code></pre>
         data-momentum="1" data-shading="1" data-glow="0"
         data-quality="high" data-click-splash="true" data-intro="true"
         data-contained="false"></script>
+<script src="/liquid-chrome.js" defer
+        data-liquid-chrome="#hero-chrome" data-color="#ffd60f"
+        data-speed="0.2" data-amplitude="0.3" data-frequency-x="3"
+        data-frequency-y="3" data-detail="4" data-thickness="1"
+        data-depth="1" data-roughness="0.3" data-exposure="1"
+        data-ripple-strength="1" data-ripple-size="1" data-tilt="1"
+        data-intro="true"></script>
 </body>
 </html>
