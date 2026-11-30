@@ -1,0 +1,1382 @@
+/* ==========================================================================
+   MATERIAL · glass, brushed metal, chrome and light
+   --------------------------------------------------------------------------
+   A single visual language for the landing page. Nothing here is a framework:
+   these are plain selectors that the material.js behaviours drive with CSS
+   custom properties. The page stays static HTML/CSS/JS; the effects are
+   progressive enhancements gated behind .js-material.
+
+   Index
+     01  tokens and helpers
+     02  glass surfaces
+     03  brushed metal and bevels
+     04  reflective cards
+     05  chrome typography
+     06  specular controls
+     07  liquid chips and medallions
+     08  satin blinds
+     09  dither veil
+     10  section skins
+     11  package bento
+     12  benchmarks
+     13  platforms
+     14  quick start
+     15  close
+     16  footer
+     17  responsive
+     18  motion and transparency preferences
+   ========================================================================== */
+
+/* ── 01 · tokens and helpers ───────────────────────────────────────────── */
+
+:root {
+  --glass-tint: 225 24% 11%;
+  --glass-tint-warm: 42 60% 10%;
+  --glass-tint-cool: 188 34% 11%;
+  --glass-line: rgba(226, 235, 255, 0.16);
+  --glass-line-strong: rgba(238, 244, 255, 0.32);
+  --glass-black: rgba(4, 6, 11, 0.82);
+  --glass-white: rgba(255, 255, 255, 0.14);
+  --metal-0: #f7fbff;
+  --metal-1: #d3dbe6;
+  --metal-2: #aab6c6;
+  --metal-3: #96a3b4;
+  --metal-4: #202733;
+  --metal-5: #0b0f16;
+  --gold-0: #fff6bd;
+  --gold-1: #ffd60f;
+  --gold-2: #c99100;
+  --teal-0: #b8fff0;
+  --teal-1: #40e0d0;
+  --teal-2: #13867d;
+  --spec-shadow: 0 20px 45px -24px rgba(0, 0, 0, 0.95);
+  --bevel-light: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  --bevel-dark: inset 0 -1px 0 rgba(0, 0, 0, 0.72);
+  --rim-thin: 1px solid var(--glass-line);
+}
+
+.material-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* A single grain tile reused by every material surface. It is generated from
+   data rather than fetched, so there is no extra request and no CORS. */
+.material-grain {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: 0.22;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)' opacity='.38'/%3E%3C/svg%3E");
+  mix-blend-mode: soft-light;
+}
+
+/* ── 02 · glass surfaces ───────────────────────────────────────────────── */
+
+.glass {
+  --glass-radius: 20px;
+  --glass-x: 50%;
+  --glass-y: 0%;
+  position: relative;
+  isolation: isolate;
+  border-radius: var(--glass-radius);
+  border: var(--rim-thin);
+  background:
+    radial-gradient(135% 110% at 14% -8%, rgba(255, 255, 255, 0.16), transparent 46%),
+    linear-gradient(
+      145deg,
+      hsl(var(--glass-tint) / 0.62) 0%,
+      hsl(var(--glass-tint) / 0.22) 42%,
+      hsl(var(--glass-tint) / 0.46) 100%
+    );
+  box-shadow:
+    var(--bevel-light),
+    var(--bevel-dark),
+    inset 0 0 0 1px rgba(4, 6, 11, 0.4),
+    var(--spec-shadow);
+  -webkit-backdrop-filter: blur(14px) saturate(1.35) brightness(1.08);
+  backdrop-filter: blur(14px) saturate(1.35) brightness(1.08);
+}
+
+/* Two hairlines sit on top of one another: a bright cool edge and a warm
+   chromatic fringe. That is what sells the bent-glass rim. */
+.glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    118deg,
+    rgba(255, 214, 15, 0.42) 0%,
+    rgba(255, 255, 255, 0.28) 19%,
+    rgba(255, 255, 255, 0.04) 46%,
+    rgba(64, 224, 208, 0.24) 82%,
+    rgba(255, 255, 255, 0.18) 100%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+/* The calm centre of the glass holds a soft highlight that follows the
+   pointer. --glass-x/--glass-y are written by GlassSurface. */
+.glass__glare {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: radial-gradient(
+    320px circle at var(--glass-x) var(--glass-y),
+    rgba(255, 255, 255, 0.2),
+    rgba(255, 255, 255, 0.05) 42%,
+    transparent 72%
+  );
+  opacity: 0;
+  transition: opacity 260ms ease;
+}
+
+.glass:hover .glass__glare,
+.glass:focus-within .glass__glare { opacity: 1; }
+
+/* A specular band sweeps across the surface on interaction. */
+.glass__sheen {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(
+    106deg,
+    transparent 34%,
+    rgba(255, 255, 255, 0.16) 47%,
+    rgba(255, 255, 255, 0.03) 52%,
+    transparent 66%
+  );
+  transform: translateX(var(--sheen-x, -125%));
+  transition: transform 720ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.glass:hover .glass__sheen,
+.glass:focus-within .glass__sheen { transform: translateX(var(--sheen-x, 125%)); }
+
+.glass > *:not(.glass__glare):not(.glass__sheen):not(.material-grain) {
+  position: relative;
+  z-index: 4;
+}
+
+.glass--pill {
+  --glass-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.glass--chip {
+  --glass-radius: 12px;
+  padding: 8px 12px;
+  font-family: var(--mono);
+  font-size: 0.64rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+}
+
+.glass--panel {
+  --glass-radius: var(--radius-lg, 18px);
+  background:
+    radial-gradient(140% 120% at 8% -10%, rgba(255, 255, 255, 0.13), transparent 48%),
+    linear-gradient(
+      150deg,
+      hsl(var(--glass-tint) / 0.72) 0%,
+      hsl(var(--glass-tint) / 0.32) 44%,
+      hsl(var(--glass-tint) / 0.58) 100%
+    );
+}
+
+.glass--warm {
+  --glass-tint: var(--glass-tint-warm);
+}
+
+.glass--cool {
+  --glass-tint: var(--glass-tint-cool);
+}
+
+.glass--raised {
+  box-shadow:
+    var(--bevel-light),
+    var(--bevel-dark),
+    0 30px 80px -30px rgba(0, 0, 0, 0.95),
+    0 0 0 1px rgba(255, 214, 15, 0.08);
+}
+
+/* A glass surface can tilt like a physical object. The transform is driven
+   by --rx/--ry from GlassSurface and kept small enough to stay readable. */
+.glass[data-tilt] {
+  transform: perspective(900px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transform-style: preserve-3d;
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+}
+
+.glass[data-tilt]:hover { transition-duration: 90ms; }
+
+/* ── 03 · brushed metal and bevels ─────────────────────────────────────── */
+
+.metal-frame {
+  position: relative;
+  isolation: isolate;
+}
+
+.metal-frame::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    132deg,
+    rgba(255, 255, 255, 0.52) 0%,
+    rgba(255, 255, 255, 0.08) 16%,
+    rgba(0, 0, 0, 0.5) 38%,
+    rgba(255, 255, 255, 0.2) 58%,
+    rgba(0, 0, 0, 0.42) 82%,
+    rgba(255, 255, 255, 0.34) 100%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+/* Brushed grain laid over a surface at very low opacity. */
+.metal-grain {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: 0.34;
+  background:
+    repeating-linear-gradient(
+      92deg,
+      rgba(255, 255, 255, 0.035) 0 1px,
+      transparent 1px 3px
+    ),
+    linear-gradient(
+      104deg,
+      rgba(255, 255, 255, 0.09) 0%,
+      transparent 26%,
+      rgba(0, 0, 0, 0.22) 54%,
+      transparent 78%,
+      rgba(255, 255, 255, 0.07) 100%
+    );
+  mix-blend-mode: screen;
+}
+
+.bevel {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    inset 1px 0 0 rgba(255, 255, 255, 0.12),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.74),
+    inset -1px 0 0 rgba(0, 0, 0, 0.4),
+    0 22px 50px -30px rgba(0, 0, 0, 0.9);
+}
+
+.bevel--gold {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 246, 189, 0.44),
+    inset 0 -1px 0 rgba(80, 50, 0, 0.6),
+    0 20px 60px -28px rgba(255, 214, 15, 0.24);
+}
+
+/* ── 04 · reflective cards ─────────────────────────────────────────────── */
+
+.reflect-card {
+  --rx: 0deg;
+  --ry: 0deg;
+  --mx: 50%;
+  --my: 50%;
+  --sheen-x: -125%;
+  --metalness: 1;
+  --roughness: 0.3;
+  --shine: 1;
+  --glare: 0.5;
+  position: relative;
+  isolation: isolate;
+  transform-style: preserve-3d;
+  transform: perspective(1100px) rotateX(var(--rx)) rotateY(var(--ry)) translateZ(0);
+  transition: transform 280ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
+}
+
+.reflect-card:hover { transition-duration: 90ms; }
+
+/* The reflection body: a soft studio light that stretches along the grain.
+   It mirrors the ReflectiveCard component's blurred, desaturated reflection
+   without needing a camera or a video. */
+.reflect-card__reflection {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: calc(var(--metalness) * 0.9);
+  background:
+    radial-gradient(
+      70% 52% at calc(50% + var(--ry, 0deg) * 2) calc(20% + var(--rx, 0deg) * 2),
+      rgba(255, 255, 255, 0.2),
+      transparent 70%
+    ),
+    conic-gradient(
+      from 210deg at 62% 12%,
+      rgba(255, 255, 255, 0.1),
+      rgba(255, 255, 255, 0.02) 22%,
+      rgba(0, 0, 0, 0.3) 44%,
+      rgba(255, 255, 255, 0.08) 62%,
+      rgba(0, 0, 0, 0.24) 82%,
+      rgba(255, 255, 255, 0.1)
+    );
+  filter: blur(calc(2px + var(--roughness) * 9px)) grayscale(calc(var(--roughness) * 0.6));
+  mix-blend-mode: screen;
+}
+
+/* A light band sweeps across the card as it tilts. */
+.reflect-card__shine {
+  position: absolute;
+  inset: -30%;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    108deg,
+    transparent 38%,
+    rgba(255, 255, 255, calc(0.22 * var(--shine))) 49%,
+    rgba(255, 255, 255, calc(0.05 * var(--shine))) 53%,
+    transparent 64%
+  );
+  transform: translateX(var(--sheen-x)) rotate(8deg);
+  transition: transform 760ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.reflect-card:hover .reflect-card__shine { transform: translateX(0) rotate(8deg); }
+
+/* Cursor glare: the small hot spot that tracks the pointer. */
+.reflect-card__glare {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  border-radius: inherit;
+  opacity: var(--glare);
+  background: radial-gradient(
+    240px circle at var(--mx) var(--my),
+    rgba(255, 255, 255, 0.18),
+    rgba(255, 255, 255, 0.04) 40%,
+    transparent 70%
+  );
+  mix-blend-mode: screen;
+}
+
+.reflect-card__bevel {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  border-radius: inherit;
+  padding: 2px;
+  background: linear-gradient(
+    140deg,
+    rgba(255, 255, 255, 0.5),
+    rgba(255, 255, 255, 0.04) 30%,
+    rgba(0, 0, 0, 0.5) 62%,
+    rgba(255, 255, 255, 0.22)
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+.reflect-card > *:not(.reflect-card__reflection):not(.reflect-card__shine):not(.reflect-card__glare):not(.reflect-card__bevel):not(.material-grain) {
+  position: relative;
+  z-index: 4;
+}
+
+/* Intro pour: the card fades up once while the light band crosses it. */
+.js-material .reflect-card {
+  animation: metal-intro 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes metal-intro {
+  from { opacity: 0; transform: perspective(1100px) translateY(14px) scale(0.985); }
+  to { opacity: 1; transform: perspective(1100px) translateY(0) scale(1); }
+}
+
+/* ── 05 · chrome typography ────────────────────────────────────────────── */
+
+.chrome-text { color: var(--fg); }
+
+@supports ((-webkit-background-clip: text) or (background-clip: text)) {
+  .chrome-text {
+    background-image: linear-gradient(
+      178deg,
+      var(--metal-0) 0%,
+      var(--metal-1) 16%,
+      var(--metal-3) 38%,
+      var(--metal-0) 49%,
+      var(--metal-2) 58%,
+      var(--metal-1) 76%,
+      var(--metal-3) 100%
+    );
+    background-size: 100% 220%;
+    background-position: 50% 14%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    animation: chrome-flow 11s ease-in-out infinite alternate;
+  }
+
+  .chrome-text--gold {
+    background-image: linear-gradient(
+      176deg,
+      var(--gold-0) 0%,
+      #fff 14%,
+      var(--gold-1) 34%,
+      #c99322 47%,
+      var(--gold-0) 55%,
+      var(--gold-2) 72%,
+      var(--gold-0) 100%
+    );
+  }
+
+  .chrome-text--teal {
+    background-image: linear-gradient(
+      176deg,
+      var(--teal-0) 0%,
+      #fff 14%,
+      var(--teal-1) 34%,
+      var(--teal-2) 48%,
+      var(--teal-0) 56%,
+      #63b3a9 76%,
+      var(--teal-0) 100%
+    );
+  }
+
+  .chrome-text em,
+  .chrome-text .accent { -webkit-text-fill-color: currentColor; }
+}
+
+@keyframes chrome-flow {
+  from { background-position: 50% 6%; }
+  to { background-position: 50% 92%; }
+}
+
+/* A fine chromatic shadow keeps chrome type readable on dark metal. */
+.chrome-edge {
+  text-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.16),
+    0 -1px 0 rgba(0, 0, 0, 0.5),
+    1px 0 0 rgba(255, 90, 60, 0.06),
+    -1px 0 0 rgba(60, 200, 255, 0.06);
+}
+
+.chrome-rule {
+  height: 1px;
+  border: 0;
+  margin: 0;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.32) 18%,
+    rgba(255, 214, 15, 0.5) 50%,
+    rgba(255, 255, 255, 0.24) 82%,
+    transparent
+  );
+}
+
+/* ── 06 · specular controls ────────────────────────────────────────────── */
+
+.spec {
+  --spec-tint: var(--gold-1);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 999px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.4), transparent 38%),
+    linear-gradient(180deg, var(--gold-0) 0%, var(--spec-tint) 42%, var(--gold-2) 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.62),
+    inset 0 -2px 0 rgba(92, 58, 0, 0.5),
+    0 12px 28px -14px rgba(255, 214, 15, 0.72),
+    0 2px 4px rgba(0, 0, 0, 0.4);
+  color: #0d0e0b;
+  font-weight: 650;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 180ms ease;
+}
+
+.spec::after {
+  content: "";
+  position: absolute;
+  inset: -60% -10%;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(
+    104deg,
+    transparent 40%,
+    rgba(255, 255, 255, 0.72) 49%,
+    transparent 58%
+  );
+  transform: translateX(var(--sheen-x, -130%));
+  transition: transform 700ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.spec:hover { transform: translateY(-2px); }
+.spec:hover::after,
+.spec:focus-visible::after { transform: translateX(130%); }
+.spec:active { transform: translateY(0) scale(0.985); }
+
+.spec--ghost {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.13), transparent 44%),
+    hsl(var(--glass-tint) / 0.5);
+  color: var(--fg);
+  box-shadow:
+    var(--bevel-light),
+    var(--bevel-dark),
+    0 12px 30px -18px rgba(0, 0, 0, 0.8);
+  -webkit-backdrop-filter: blur(12px) saturate(1.25);
+  backdrop-filter: blur(12px) saturate(1.25);
+}
+
+.spec--ghost::after { background: linear-gradient(104deg, transparent 40%, rgba(255, 255, 255, 0.16) 49%, transparent 58%); }
+
+.spec--teal { --spec-tint: var(--teal-1); }
+
+.spec:focus-visible,
+.glass:focus-visible,
+.reflect-card:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 3px;
+}
+
+/* ── 07 · liquid chips and medallions ──────────────────────────────────── */
+
+.hero-chip {
+  position: absolute;
+  top: 62px;
+  right: 18px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  --glass-radius: 14px;
+  padding: 9px 13px 9px 9px;
+  transform: translateZ(20px);
+}
+
+.hero-chip__medal {
+  display: block;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.5),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.55),
+    0 0 0 1px rgba(255, 214, 15, 0.3);
+}
+
+.hero-chip__text { display: grid; gap: 2px; }
+.hero-chip__text b { font-size: 0.82rem; letter-spacing: -0.01em; }
+.hero-chip__text span { font-size: 0.58rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+
+/* ── 08 · satin blinds ─────────────────────────────────────────────────── */
+
+.blinds-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 900ms ease;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+}
+
+.js-material .blinds-stage { opacity: 0.68; }
+.blinds-stage canvas { display: block; width: 100%; height: 100%; }
+
+.blinds-stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(7, 10, 17, 0.42), rgba(7, 10, 17, 0.7));
+}
+
+.l-statement { position: relative; isolation: isolate; }
+.l-statement .l-statement-line { position: relative; z-index: 1; }
+
+/* ── 09 · dither veil ─────────────────────────────────────────────────── */
+
+.dither-frame { position: relative; isolation: isolate; overflow: hidden; }
+
+.dither-frame canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 700ms ease;
+}
+
+.js-material .dither-frame canvas { opacity: 1; }
+
+.dither-frame__hint {
+  position: absolute;
+  bottom: 14px;
+  left: 18px;
+  z-index: 3;
+  margin: 0;
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 500ms ease, transform 500ms ease;
+  font-family: var(--mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.72);
+  text-shadow: 0 1px 6px #000;
+  pointer-events: none;
+}
+
+.js-material .dither-frame:hover .dither-frame__hint { opacity: 1; transform: translateY(0); }
+
+/* ── 10 · section skins ────────────────────────────────────────────────── */
+
+/* Every section eyebrow becomes a little engraved metal plate. */
+.overline {
+  color: var(--fg-dim);
+  letter-spacing: 0.18em;
+}
+
+.js-material .overline {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.js-material .overline::before {
+  content: "";
+  width: 20px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--gold-1), rgba(255, 214, 15, 0.05));
+  box-shadow: 0 0 8px rgba(255, 214, 15, 0.5);
+}
+
+/* Proof strip: four glass instruments, not four flat cells. */
+.l-proof-row .l-proof-cell {
+  position: relative;
+  isolation: isolate;
+  background:
+    radial-gradient(120% 100% at 12% 0%, rgba(255, 255, 255, 0.07), transparent 60%),
+    linear-gradient(150deg, rgba(30, 38, 52, 0.62), rgba(9, 13, 20, 0.72));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.l-proof-row .l-proof-cell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(118deg, rgba(255, 214, 15, 0.22), transparent 26%, transparent 76%, rgba(64, 224, 208, 0.14));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  padding: 1px;
+}
+
+.l-proof-cell dd { letter-spacing: -0.04em; }
+
+/* The mechanism stage gets a glass instrument bezel. */
+.mech-stage {
+  border-radius: var(--radius-lg, 18px);
+  border: 1px solid rgba(226, 235, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 24px 60px -34px rgba(0, 0, 0, 0.9);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+
+.mech-head { position: relative; z-index: 1; }
+
+/* The launcher window is a machined aluminium enclosure. */
+.win { border-radius: 18px; }
+
+.win-bar {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.12), transparent),
+    linear-gradient(90deg, #2b3442, #171d27 48%, #2a3341);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.6);
+}
+
+.win-dots i {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+.win-chip {
+  border: 1px solid rgba(255, 214, 15, 0.32);
+  background: rgba(255, 214, 15, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 246, 189, 0.22), 0 0 18px rgba(255, 214, 15, 0.1);
+}
+
+/* ── 11 · package bento ────────────────────────────────────────────────── */
+
+.l-package-grid .l-panel {
+  background:
+    radial-gradient(130% 110% at 10% 0%, rgba(255, 255, 255, 0.075), transparent 54%),
+    linear-gradient(150deg, rgba(27, 34, 46, 0.92), rgba(11, 15, 22, 0.96));
+}
+
+.l-package-grid .l-panel:not(.l-panel--feature) {
+  --metalness: 0.85;
+  --roughness: 0.38;
+  --glare: 0.7;
+  --shine: 0.9;
+}
+
+.l-package-grid .l-panel h3 { letter-spacing: -0.028em; }
+
+.l-package-grid .l-panel.l-panel--feature {
+  background: #07090d;
+  --metalness: 0.7;
+  --roughness: 0.24;
+  --shine: 0.8;
+}
+
+.l-package-grid .l-panel.l-panel--feature::after {
+  z-index: 1;
+}
+
+.l-panel-overlay {
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  background:
+    radial-gradient(120% 100% at 12% 0%, rgba(255, 214, 15, 0.08), transparent 58%),
+    linear-gradient(180deg, rgba(7, 10, 17, 0.72), rgba(7, 10, 17, 0.98));
+}
+
+.l-panel-overlay .code-label {
+  margin: 0 0 8px;
+  color: var(--gold-1);
+  letter-spacing: 0.2em;
+}
+
+.l-panel-overlay h3 { font-size: 1.5rem; }
+
+/* A small engraved badge on the feature tile. */
+.tile-id {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  --glass-radius: 10px;
+  padding: 7px 10px;
+  font-family: var(--mono);
+  font-size: 0.56rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.tile-id i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--teal-1);
+  box-shadow: 0 0 8px var(--teal-1);
+}
+
+/* ── 12 · benchmarks ───────────────────────────────────────────────────── */
+
+.bench-picker {
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: 0 30px 80px -40px rgba(0, 0, 0, 0.9);
+}
+
+.bench-summary {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), transparent);
+}
+
+.bench-summary > div {
+  position: relative;
+  background:
+    radial-gradient(120% 120% at 10% 0%, rgba(255, 255, 255, 0.08), transparent 62%),
+    linear-gradient(160deg, rgba(28, 35, 47, 0.92), rgba(10, 14, 21, 0.96));
+}
+
+.bench-summary > div::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1px;
+  pointer-events: none;
+  background: linear-gradient(125deg, rgba(255, 214, 15, 0.28), transparent 30%, transparent 72%, rgba(64, 224, 208, 0.18));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+.bench-summary dd {
+  font-size: clamp(1.55rem, 1.1rem + 1.25vw, 2.15rem);
+  letter-spacing: -0.05em;
+}
+
+.bench-summary dd:last-child { color: var(--gold-1); }
+
+.bench-tabs {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.035), transparent);
+}
+
+.bench-tab {
+  border-radius: 999px;
+  border: 1px solid transparent;
+  transition: color 160ms ease, background 200ms ease, border-color 200ms ease, box-shadow 200ms ease;
+}
+
+.js-material .bench-tab.active {
+  border-color: rgba(255, 255, 255, 0.3);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.24), transparent 42%),
+    linear-gradient(180deg, #fff3a8, #ffd60f 52%, #bb8700);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.6),
+    0 10px 24px -14px rgba(255, 214, 15, 0.7);
+  color: #0d0e0b;
+}
+
+/* ── 13 · platforms ────────────────────────────────────────────────────── */
+
+.os-card {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 18px;
+  border: 1px solid rgba(226, 235, 255, 0.14);
+  background:
+    radial-gradient(140% 120% at 8% -6%, rgba(255, 255, 255, 0.1), transparent 52%),
+    linear-gradient(155deg, rgba(28, 36, 48, 0.88), rgba(10, 14, 21, 0.94));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 26px 60px -36px rgba(0, 0, 0, 0.9);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+
+.os-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  padding: 1px;
+  pointer-events: none;
+  border-radius: inherit;
+  background: linear-gradient(125deg, rgba(255, 214, 15, 0.3), transparent 28%, transparent 74%, rgba(64, 224, 208, 0.2));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+.os-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(92deg, rgba(255, 255, 255, 0.02) 0 1px, transparent 1px 3px),
+    radial-gradient(220px circle at var(--mx, 50%) var(--my, 0%), rgba(255, 255, 255, 0.09), transparent 70%);
+  opacity: 0;
+  transition: opacity 240ms ease;
+}
+
+.os-card:hover::after { opacity: 1; }
+.os-card > * { position: relative; z-index: 1; }
+
+.pill--ok,
+.pill--beta {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 4px 12px -6px rgba(0, 0, 0, 0.6);
+}
+
+.l-matrix details {
+  margin-top: 24px;
+  padding: 0;
+  border: 1px solid rgba(226, 235, 255, 0.16);
+  border-radius: 14px;
+  overflow: hidden;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.l-matrix details summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 15px 18px;
+  color: var(--fg);
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.l-matrix details summary::-webkit-details-marker { display: none; }
+.l-matrix details summary::after {
+  content: "+";
+  color: var(--gold-1);
+  font-size: 1rem;
+  line-height: 1;
+}
+.l-matrix details[open] summary::after { content: "\2212"; }
+
+.l-matrix details .l-matrix-scroll {
+  margin-top: 0;
+  border-top: 1px solid var(--line);
+}
+
+/* ── 14 · quick start ──────────────────────────────────────────────────── */
+
+.quick-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
+  gap: clamp(28px, 4vw, 56px);
+  align-items: start;
+}
+
+.l-package-head .overline,
+.l-steps-head .overline,
+.l-quick-head .overline {
+  grid-column: 1 / -1;
+  margin: 0 0 6px;
+}
+
+.quick-main,
+.quick-side { min-width: 0; }
+.quick-side { display: grid; gap: 18px; align-content: start; }
+
+.quick-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.quick-tab {
+  border: 1px solid rgba(226, 235, 255, 0.14);
+  border-radius: 999px;
+  padding: 9px 18px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), transparent);
+  color: var(--muted);
+  font-size: 0.76rem;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: color 180ms ease, background 180ms ease, border-color 180ms ease;
+}
+
+.quick-tab:hover { color: var(--fg); border-color: rgba(255, 214, 15, 0.3); }
+
+.js-material .quick-tab[aria-selected="true"] {
+  border-color: rgba(255, 255, 255, 0.28);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.22), transparent 42%),
+    linear-gradient(180deg, #fff3a8, #ffd60f 54%, #bb8700);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.58), 0 10px 22px -14px rgba(255, 214, 15, 0.7);
+  color: #0d0e0b;
+  font-weight: 600;
+}
+
+.quick-panel {
+  position: relative;
+  border-radius: 18px;
+  border: 1px solid rgba(226, 235, 255, 0.16);
+  background:
+    radial-gradient(140% 120% at 8% -10%, rgba(255, 255, 255, 0.09), transparent 52%),
+    linear-gradient(155deg, rgba(24, 31, 42, 0.96), rgba(8, 11, 17, 0.98));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 30px 70px -38px rgba(0, 0, 0, 0.95);
+  overflow: hidden;
+}
+
+.quick-panel::before {
+  content: "terminal — install";
+  display: block;
+  padding: 11px 18px;
+  border-bottom: 1px solid rgba(226, 235, 255, 0.1);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.1), transparent),
+    linear-gradient(90deg, #2a3340, #171c25 52%, #28313d);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.quick-panel .code {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 22px 26px 26px;
+  font-size: 0.86rem;
+  line-height: 1.95;
+}
+
+.quick-panel .code .copy {
+  top: 14px;
+  border-color: rgba(255, 255, 255, 0.2);
+  background: rgba(8, 11, 17, 0.8);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.l-quick .quick-side .l-quick-update {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  margin: 0;
+  border-radius: 16px;
+  border: 1px solid rgba(226, 235, 255, 0.14);
+  background:
+    radial-gradient(140% 120% at 8% -8%, rgba(255, 255, 255, 0.08), transparent 54%),
+    linear-gradient(155deg, rgba(26, 33, 44, 0.9), rgba(10, 14, 21, 0.94));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 24px 60px -38px rgba(0, 0, 0, 0.9);
+}
+
+.l-quick-update-cmds > div:first-child { border-top: 1px solid var(--line); padding-top: 9px; }
+
+.l-quick .quick-side .note {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.7;
+}
+
+/* ── 15 · close ────────────────────────────────────────────────────────── */
+
+.l-close {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding-top: clamp(64px, 7.4vw, 104px);
+  padding-bottom: clamp(64px, 7.4vw, 104px);
+}
+
+.l-close::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(58% 76% at 8% 96%, rgba(255, 214, 15, 0.13), transparent 72%),
+    radial-gradient(44% 62% at 92% 6%, rgba(64, 224, 208, 0.06), transparent 74%),
+    linear-gradient(180deg, transparent 58%, rgba(4, 6, 11, 0.5));
+}
+
+.l-close h2 {
+  font-size: clamp(2.3rem, 1.5rem + 3.2vw, 4.25rem);
+  line-height: 1.02;
+}
+
+.l-close .overline { color: var(--gold-1); }
+
+.l-close-card {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 20px;
+  border: 1px solid rgba(226, 235, 255, 0.16);
+  background:
+    radial-gradient(140% 110% at 4% -8%, rgba(255, 214, 15, 0.1), transparent 52%),
+    linear-gradient(155deg, rgba(28, 36, 48, 0.92), rgba(9, 13, 20, 0.96));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 34px 80px -40px rgba(0, 0, 0, 0.95);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+
+.l-close-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  padding: 1px;
+  border-radius: inherit;
+  background: linear-gradient(130deg, rgba(255, 214, 15, 0.38), transparent 26%, transparent 74%, rgba(64, 224, 208, 0.2));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+.l-close-card .code-label { color: var(--gold-1); }
+
+.l-close-card pre.code {
+  border: 1px solid rgba(226, 235, 255, 0.12);
+  border-radius: 14px;
+  box-shadow: inset 0 2px 12px rgba(0, 0, 0, 0.45);
+}
+
+/* ── 16 · footer ───────────────────────────────────────────────────────── */
+
+.footer-grid .brand { position: relative; }
+.footer-grid .brand img { filter: drop-shadow(0 0 12px rgba(255, 214, 15, 0.35)); }
+
+footer a {
+  transition: color 160ms ease, text-shadow 160ms ease;
+}
+
+footer a:hover {
+  color: var(--gold-0);
+  text-shadow: 0 0 14px rgba(255, 214, 15, 0.4);
+}
+
+/* ── 17 · responsive ───────────────────────────────────────────────────── */
+
+@media (max-width: 1180px) {
+  .quick-layout { grid-template-columns: minmax(0, 1fr); }
+  .l-quick .quick-side { grid-template-columns: minmax(0, 1fr) minmax(0, 0.85fr); }
+  .hero-chip { right: 14px; top: 54px; }
+}
+
+@media (max-width: 980px) {
+  .glass { -webkit-backdrop-filter: blur(10px) saturate(1.2); backdrop-filter: blur(10px) saturate(1.2); }
+  .l-package-grid .l-panel:not(.l-panel--feature) { --glare: 0.45; --shine: 0.6; }
+  .mech-stage { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .os-card { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .l-close-card { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
+@media (max-width: 760px) {
+  .hero-chip {
+    position: relative;
+    top: auto;
+    right: auto;
+    margin: 0 0 12px auto;
+    width: max-content;
+  }
+
+  .l-quick .quick-side { grid-template-columns: minmax(0, 1fr); }
+  .quick-panel .code { padding: 18px 84px 22px 16px; font-size: 0.8rem; overflow-wrap: anywhere; }
+  .quick-panel .code code { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-all; }
+  .l-panel-overlay h3 { font-size: 1.3rem; }
+  .bench-summary dd { font-size: 1.35rem; }
+  .bench-tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .bench-tabs::-webkit-scrollbar { display: none; }
+  .bench-tab { flex: 0 0 auto; white-space: nowrap; }
+  .l-matrix details summary { font-size: 0.66rem; padding: 13px 14px; }
+}
+
+@media (max-width: 520px) {
+  .glass { --glass-radius: 14px; }
+  .hero-chip__medal { width: 34px; height: 34px; }
+  .hero-chip__text b { font-size: 0.74rem; }
+  .l-close h2 { font-size: clamp(2.15rem, 10vw, 3rem); }
+  .quick-tab { padding: 8px 13px; font-size: 0.7rem; }
+}
+
+/* ── 18 · motion and transparency preferences ──────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  .chrome-text { animation: none; }
+  .js-material .reflect-card { animation: none; }
+  .glass[data-tilt],
+  .reflect-card { transform: none !important; transition: none; }
+  .glass__sheen,
+  .reflect-card__shine,
+  .spec::after { transition: none; transform: none; }
+  .blinds-stage { display: none; }
+  .dither-frame canvas { display: none; }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass,
+  .mech-stage,
+  .os-card,
+  .l-close-card,
+  .spec--ghost {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: #121822;
+  }
+
+  .blinds-stage { display: none; }
+}
+
+
+/* The launcher window anchors its machined rim. */
+.win { position: relative; }
+
+/* The feature photograph stays underneath its metal sheen; the words stay
+   on top of both. */
+.l-package-grid .l-panel.l-panel--feature img { z-index: 0; }
+.l-package-grid .l-panel .l-panel-overlay { z-index: 4; }
+
+/* The electric arc sits behind the footer wordmark. */
+.footer-grid .brand { position: relative; isolation: isolate; }
+.footer-grid .brand > img,
+.footer-grid .brand > span { position: relative; z-index: 1; }
+.electric-arc { filter: drop-shadow(0 0 6px rgba(255,214,15,.4)); }
+
+
+/* The feature tile keeps its metal sheen off the words. */
+.l-package-grid .l-panel.l-panel--feature .reflect-card__shine { opacity: 0.45; }
+.l-package-grid .l-panel.l-panel--feature .reflect-card__glare { opacity: 0.3; }
+
+/* ── 19 · interaction light ─────────────────────────────────────────────── */
+
+/* The sheen on a specular control follows the pointer rather than simply
+   flipping from left to right on hover. */
+.spec[data-spec]::after { transform: translateX(var(--sheen-x, -130%)); }
+.spec[data-spec]:hover::after,
+.spec[data-spec]:focus-visible::after { transform: translateX(var(--sheen-x, -130%)); }
+
+.spec-ring {
+  position: absolute;
+  z-index: 4;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  pointer-events: none;
+  animation: spec-ring 620ms ease-out forwards;
+}
+
+@keyframes spec-ring {
+  from { opacity: 0.85; transform: scale(0.2); }
+  to { opacity: 0; transform: scale(4.2); }
+}
+
+/* Navigation links lean into the pointer by a few pixels. */
+.links a {
+  transform: translate3d(var(--mag-x, 0), var(--mag-y, 0), 0);
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1), color 160ms ease;
+  will-change: transform;
+}
+
+/* A machined progress rail under the top bar. */
+.material-rail {
+  position: fixed;
+  top: 68px;
+  left: 0;
+  right: 0;
+  z-index: 60;
+  height: 2px;
+  pointer-events: none;
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.material-rail__fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transform: scaleX(0);
+  transform-origin: 0 50%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 214, 15, 0.7) 0%,
+    #fff6bd var(--rail-at, 0%),
+    #ffd60f var(--rail-at, 0%),
+    rgba(64, 224, 208, 0.5) 100%
+  );
+  box-shadow: 0 0 12px rgba(255, 214, 15, 0.6);
+}
+
+/* Ripples travel across the cards from the point of contact. */
+.ripple-surface { position: relative; overflow: hidden; }
+
+.surface-ripple {
+  position: absolute;
+  z-index: 8;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.34), rgba(255, 214, 15, 0.12) 45%, transparent 72%);
+  animation: surface-ripple 760ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes surface-ripple {
+  from { opacity: 0.9; transform: scale(0.2); }
+  to { opacity: 0; transform: scale(28); }
+}
+
+/* Keyboard focus catches a soft light around the bevel. */
+.focus-halo {
+  position: absolute;
+  inset: -3px;
+  z-index: 9;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 0 0 1px rgba(255, 214, 15, 0.65), 0 0 26px rgba(255, 214, 15, 0.3);
+  animation: focus-halo 520ms ease-out forwards;
+}
+
+@keyframes focus-halo {
+  from { opacity: 0; }
+  30% { opacity: 1; }
+  to { opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .links a { transform: none; }
+  .material-rail { display: none; }
+  .spec-ring,
+  .surface-ripple,
+  .focus-halo { animation: none; display: none; }
+  .spec[data-spec]::after { transform: none; }
+}
+
+/* On a narrow screen the chrome band can land in a dark part of the
+   gradient. The heading keeps its words bright; the desktop keeps its metal. */
+@media (max-width: 620px) {
+  .chrome-text {
+    background: none;
+    color: var(--fg);
+    -webkit-text-fill-color: currentColor;
+    animation: none;
+  }
+}

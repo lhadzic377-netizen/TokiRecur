@@ -41,6 +41,8 @@ PUBLIC_FILES = (
     "splash-cursor.css",
     "liquid-chrome.js",
     "liquid-chrome.css",
+    "material.css",
+    "material.js",
     "components.js",
     "favicon.png",
     "favicon.ico",

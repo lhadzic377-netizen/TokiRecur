@@ -25,6 +25,8 @@
 <link rel="stylesheet" href="/landing.css?v=1">
 <link rel="stylesheet" href="/splash-cursor.css">
 <link rel="stylesheet" href="/liquid-chrome.css">
+<link rel="stylesheet" href="/material.css">
+<script src="/material.js" defer></script>
 <noscript><style>.reveal { opacity: 1 !important; transform: none !important; }</style></noscript>
 <script src="/head.js"></script>
 </head>
@@ -66,16 +68,20 @@
         prompt compute it once, then replay it from memory.
       </p>
       <div class="cta reveal">
-        <a class="btn primary" href="#quickstart">
+        <a class="btn primary spec" href="#quickstart">
           Install and run
           <span class="btn-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none"><path d="M2 8h11M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
         </a>
-        <a class="btn ghost" href="#benchmarks">See measured results</a>
+        <a class="btn ghost spec spec--ghost" href="#benchmarks">See measured results</a>
       </div>
     </div>
 
     <figure class="l-hero-media reveal">
-      <div class="win">
+      <div class="hero-chip glass glass--pill glass--warm" data-glass data-tilt data-tilt-max="5">
+        <canvas class="hero-chip__medal" data-paint data-paint-text="KV" data-paint-tone="gold" width="96" height="96" aria-hidden="true"></canvas>
+        <span class="hero-chip__text"><b>97.1% hit rate</b><span>measured · zero patches</span></span>
+      </div>
+      <div class="win metal-frame">
         <div class="win-bar">
           <span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span>
           <span class="win-title">toki, the launcher</span>
@@ -117,6 +123,7 @@
 
   <!-- ── 3 · the statement ────────────────────────────────────────────── -->
   <section class="l-statement">
+    <div class="blinds-stage" data-blinds aria-hidden="true"><canvas></canvas></div>
     <p class="l-statement-line reveal">The prompt arrives. The prefix matches.<br><em>The prefill disappears.</em></p>
   </section>
 
@@ -129,7 +136,7 @@
         <p class="section-sub">Token by token. The longest identical prefix is replayed instead of
           recomputed. There is no second model, no separate cache server, no client change.</p>
       </div>
-      <figure class="mech-stage" aria-hidden="true">
+      <figure class="mech-stage glass--panel" aria-hidden="true">
         <figcaption class="mech-head">
           <span class="mech-title">incoming prompt &rarr; prefix matcher</span>
           <span class="mech-readout"><b data-mech-replayed>0</b> replayed<span class="mech-dot">&middot;</span><b data-mech-computed>0</b> computed</span>
@@ -211,42 +218,45 @@
   <!-- ── 6 · the package ──────────────────────────────────────────────── -->
   <section class="l-package" id="what">
     <div class="l-package-head">
+      <p class="overline">The package</p>
       <h2 >Everything in the package.</h2>
       <p class="section-sub">The daemon is only half of it. These are the parts you get on the same install.</p>
     </div>
     <ul class="l-package-grid">
-      <li class="l-panel l-panel--feature">
+      <li class="l-panel l-panel--feature" data-reflect data-metalness="0.72" data-roughness="0.22" data-glare="0.5">
         <img src="/img/launcher-live.webp" alt="The Toki Recur launcher with its model and harness list" width="1302" height="701" loading="lazy">
+        <span class="tile-id glass glass--pill glass--cool" data-glass aria-hidden="true"><i></i>live · 2 slots</span>
         <div class="l-panel-overlay">
+          <p class="code-label">The launcher</p>
           <h3>Drop-in cache</h3>
           <p>Point any OpenAI-compatible client at the toki daemon. Prompts that share a prefix return instantly.</p>
         </div>
       </li>
-      <li class="l-panel l-panel--wide">
+      <li class="l-panel l-panel--wide" data-reflect data-metalness="0.9" data-roughness="0.36">
         <!--DIAGRAM:dg-fanout-->
         <div>
           <h3>Live reuse</h3>
           <p>Prompts that begin with the same tokens reuse the slot that already holds them. The match is exact, token for token.</p>
         </div>
       </li>
-      <li class="l-panel">
+      <li class="l-panel" data-reflect data-metalness="0.82" data-roughness="0.42">
         <!--DIAGRAM:dg-pools-->
         <h3>Hot prefixes stay resident</h3>
         <p>The most-reused prefixes get slots held across requests instead of being recycled every turn, so a long system prompt stays warm.</p>
       </li>
-      <li class="l-panel">
+      <li class="l-panel" data-reflect data-metalness="0.82" data-roughness="0.42">
         <!--DIAGRAM:dg-ram-->
         <h3>RAM-aware by default</h3>
         <p>The daemon reads the GGUF header, fits the KV cache into the machine's memory, and advertises the real context to clients.</p>
       </li>
-      <li class="l-panel l-panel--wide">
+      <li class="l-panel l-panel--wide" data-reflect data-metalness="0.9" data-roughness="0.36">
         <!--DIAGRAM:dg-bench-->
         <div>
           <h3>Benchmark harness</h3>
           <p>Run real workloads, agent loops, RAG chunks, adversarial prompts, and report cache-hit rates vs. a fresh cache.</p>
         </div>
       </li>
-      <li class="l-panel l-panel--wide">
+      <li class="l-panel l-panel--wide" data-reflect data-metalness="0.9" data-roughness="0.36">
         <!--DIAGRAM:dg-interfaces-->
         <div>
           <h3>TUI + API</h3>
@@ -259,6 +269,7 @@
   <!-- ── 7 · three commands ───────────────────────────────────────────── -->
   <section class="l-steps" id="how">
     <div class="l-steps-head">
+      <p class="overline">Three commands</p>
       <h2 >Three commands from cold start to a shared cache.</h2>
       <p class="section-sub">Boot the stack, wire your clients at the daemon, and let the prefix matcher do the rest.</p>
     </div>
@@ -302,7 +313,7 @@
   <section class="l-bench" id="benchmarks">
     <div class="l-bench-head">
       <p class="overline">Benchmarks</p>
-      <h2 >Cache-hit efficiency &amp; throughput.</h2>
+      <h2 class="chrome-text chrome-edge">Cache-hit efficiency &amp; throughput.</h2>
       <p class="section-sub">Measured on an AMD Ryzen AI MAX+ 395 (Ryzen AI Halo) via llama-server. Four models, nine workloads each.</p>
     </div>
     <div class="bench-picker">
@@ -463,19 +474,19 @@
         llama-server build has.</p>
     </div>
     <div class="os-cards">
-      <article class="os-card">
+      <article class="os-card" data-glass data-tilt data-tilt-max="2">
         <span class="pill pill--ok">stable</span>
         <p class="os-name">Linux</p>
         <p class="os-arch">x86_64 · aarch64</p>
         <ul><li>CUDA</li><li>ROCm</li><li>SYCL</li><li>OpenVINO</li><li>Vulkan</li><li>CPU</li></ul>
       </article>
-      <article class="os-card">
+      <article class="os-card" data-glass data-tilt data-tilt-max="2">
         <span class="pill pill--ok">stable</span>
         <p class="os-name">macOS</p>
         <p class="os-arch">x86_64 · arm64</p>
         <ul><li>Metal</li><li>one universal build</li><li>CPU with -ngl 0</li></ul>
       </article>
-      <article class="os-card">
+      <article class="os-card" data-glass data-tilt data-tilt-max="2">
         <span class="pill pill--beta">beta</span>
         <p class="os-name">Windows</p>
         <p class="os-arch">x86_64 · aarch64</p>
@@ -527,7 +538,9 @@
 
   <!-- ── 10 · the mascot ──────────────────────────────────────────────── -->
   <section class="l-mascot" id="meet-toke">
-    <figure class="l-mascot-media">
+    <figure class="l-mascot-media dither-frame">
+      <canvas data-dither aria-hidden="true"></canvas>
+      <p class="dither-frame__hint" aria-hidden="true">move to develop</p>
       <img src="/img/toki-bear-cut.webp?v=2" alt="toki the bear mascot, waving, wearing the Toki Recur recycling mark" width="760" height="891" loading="lazy">
     </figure>
     <div class="l-mascot-copy">
@@ -544,48 +557,55 @@
   <!-- ── 11 · quick start ─────────────────────────────────────────────── -->
   <section class="l-quick" id="quickstart">
     <div class="l-quick-head">
+      <p class="overline">Install</p>
       <h2 >Install and run.</h2>
       <p class="section-sub">Nothing is preinstalled. Clone, run the installer, pull one model, open the launcher.</p>
     </div>
-    <div class="quick-tabs" role="tablist" aria-label="Install on your OS">
-      <button type="button" class="quick-tab" id="qt-unix" role="tab" aria-selected="true" aria-controls="qp-unix" tabindex="0">macOS / Linux</button>
-      <button type="button" class="quick-tab" id="qt-win" role="tab" aria-selected="false" aria-controls="qp-win" tabindex="-1">Windows</button>
-    </div>
-    <div class="quick-panel table-wrap" id="qp-unix" role="tabpanel" aria-labelledby="qt-unix" tabindex="0">
-      <pre class="code"><code>git clone https://github.com/lhadzic377-netizen/TokiRecur.git
+    <div class="quick-layout">
+      <div class="quick-main">
+        <div class="quick-tabs" role="tablist" aria-label="Install on your OS">
+          <button type="button" class="quick-tab" id="qt-unix" role="tab" aria-selected="true" aria-controls="qp-unix" tabindex="0">macOS / Linux</button>
+          <button type="button" class="quick-tab" id="qt-win" role="tab" aria-selected="false" aria-controls="qp-win" tabindex="-1">Windows</button>
+        </div>
+        <div class="quick-panel table-wrap" id="qp-unix" role="tabpanel" aria-labelledby="qt-unix" tabindex="0">
+          <pre class="code"><code>git clone https://github.com/lhadzic377-netizen/TokiRecur.git
 cd TokiRecur
 ./install.sh
 toki model pull Qwen/Qwen3-4B-GGUF --use
 toki</code></pre>
-    </div>
-    <div class="quick-panel table-wrap" id="qp-win" role="tabpanel" aria-labelledby="qt-win" tabindex="0" hidden>
-      <pre class="code"><code>git clone https://github.com/lhadzic377-netizen/TokiRecur.git
+        </div>
+        <div class="quick-panel table-wrap" id="qp-win" role="tabpanel" aria-labelledby="qt-win" tabindex="0" hidden>
+          <pre class="code"><code>git clone https://github.com/lhadzic377-netizen/TokiRecur.git
 cd TokiRecur
 install.bat
 toki model pull Qwen/Qwen3-4B-GGUF --use
 toki</code></pre>
-    </div>
-    <div class="l-quick-update">
-      <div class="l-quick-update-copy">
-        <p class="code-label">Updating an existing checkout</p>
-        <p>Pull the latest source and re-run the installer. It replaces the CLI in place; your models, weights and config stay on disk.</p>
+        </div>
       </div>
-      <dl class="l-quick-update-cmds">
-        <div>
-          <dt>macOS / Linux</dt>
-          <dd><code>git pull &amp;&amp; ./install.sh</code></dd>
+      <aside class="quick-side">
+        <div class="l-quick-update">
+          <div class="l-quick-update-copy">
+            <p class="code-label">Updating an existing checkout</p>
+            <p>Pull the latest source and re-run the installer. It replaces the CLI in place; your models, weights and config stay on disk.</p>
+          </div>
+          <dl class="l-quick-update-cmds">
+            <div>
+              <dt>macOS / Linux</dt>
+              <dd><code>git pull &amp;&amp; ./install.sh</code></dd>
+            </div>
+            <div>
+              <dt>Windows</dt>
+              <dd><code>git pull &amp;&amp; install.bat</code></dd>
+            </div>
+          </dl>
         </div>
-        <div>
-          <dt>Windows</dt>
-          <dd><code>git pull &amp;&amp; install.bat</code></dd>
-        </div>
-      </dl>
+        <p class="note">Supported today: x86_64 and arm64 Linux and macOS are stable; Windows is
+          beta. GPU support depends on the llama-server backend you install. The
+          <a href="/docs/">docs</a> have the full platform and backend matrix. Optional
+          systemd/launchd daemon mode is included. The macOS/Linux installer runs behind a
+          yellow progress bar while the real output still streams live.</p>
+      </aside>
     </div>
-    <p class="note">Supported today: x86_64 and arm64 Linux and macOS are stable; Windows is
-      beta. GPU support depends on the llama-server backend you install. The
-      <a href="/docs/">docs</a> have the full platform and backend matrix. Optional
-      systemd/launchd daemon mode is included. The macOS/Linux installer runs behind a
-      yellow progress bar while the real output still streams live.</p>
   </section>
 
   <!-- ── 12 · the close ───────────────────────────────────────────────── -->
@@ -595,13 +615,13 @@ toki</code></pre>
       <h2 class="reveal">Your server. Your cache.<br>Your tokens.</h2>
       <p class="l-close-note reveal"><strong>Some models work, some need a tweak.</strong> <code>toki model pull</code> accepts any public GGUF repo, so whether a given model works depends on the model, the quant, and your hardware. Some boot clean; others need a chat-template swap, a smaller context, or a different quant. Failures get fixed and feed the next release. Tested on five machines, not a hardware matrix: AMD Strix Halo, M2, i7-8650U, Core Ultra 155U, GTX 1650 Mobile.</p>
       <div class="cta reveal">
-        <a class="btn primary" href="https://github.com/lhadzic377-netizen/TokiRecur" target="_blank" rel="noopener">Get it on GitHub
+        <a class="btn primary spec" href="https://github.com/lhadzic377-netizen/TokiRecur" target="_blank" rel="noopener">Get it on GitHub
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
         </a>
-        <a class="btn ghost" href="/docs/">Read the docs</a>
+        <a class="btn ghost spec spec--ghost" href="/docs/">Read the docs</a>
       </div>
     </div>
-    <aside class="l-close-card reveal" aria-label="Install command">
+    <aside class="l-close-card reveal" data-glass aria-label="Install command">
       <p class="code-label">Start here</p>
       <pre class="code"><code>git clone \
   https://github.com/lhadzic377-netizen/TokiRecur.git
