@@ -88,8 +88,63 @@
     });
   }
 
+  /* The summary strip reads the active table, so its numbers cannot drift
+     from the rows underneath. */
+  function benchSummary() {
+    var summary = document.querySelector('.bench-summary');
+    var picker = summary && summary.parentElement;
+    if (!summary || !picker) return;
+    var out = {
+      ttft: summary.querySelector('[data-bench="ttft"]'),
+      prefill: summary.querySelector('[data-bench="prefill"]'),
+      hit: summary.querySelector('[data-bench="hit"]')
+    };
+
+    function value(text) {
+      var n = parseFloat(String(text).replace(/[^0-9.+-]/g, ''));
+      return Number.isFinite(n) ? n : null;
+    }
+
+    function delta(n) {
+      if (n === null) return '—';
+      return (n >= 0 ? '+' : '') + n.toFixed(1) + '%';
+    }
+
+    function update() {
+      var panel = picker.querySelector('.bench-panel:not([hidden])');
+      if (!panel) return;
+      var bestT = null;
+      var bestP = null;
+      var hits = [];
+      Array.prototype.forEach.call(panel.querySelectorAll('tbody tr'), function (row) {
+        if (!row.cells || row.cells.length < 4) return;
+        var t = value(row.cells[1].textContent);
+        var p = value(row.cells[2].textContent);
+        var h = value(row.cells[3].textContent);
+        if (t !== null && (bestT === null || t > bestT)) bestT = t;
+        if (p !== null && (bestP === null || p > bestP)) bestP = p;
+        if (h !== null) hits.push(h);
+      });
+      var mean = hits.length ? hits.reduce(function (a, b) { return a + b; }, 0) / hits.length : null;
+      if (out.ttft) out.ttft.textContent = delta(bestT);
+      if (out.prefill) out.prefill.textContent = delta(bestP);
+      if (out.hit) out.hit.textContent = mean === null ? '—' : mean.toFixed(1) + '%';
+    }
+
+    picker.addEventListener('click', function (event) {
+      if (event.target.closest('.bench-tab')) update();
+    });
+    picker.addEventListener('keydown', function (event) {
+      if (!event.target.closest('.bench-tab')) return;
+      if (['ArrowRight', 'ArrowLeft', 'Home', 'End'].indexOf(event.key) === -1) return;
+      requestAnimationFrame(update);
+    });
+    update();
+  }
+
   ready(function () {
     benchBars();
+    benchSummary();
     spotlights();
     quickTabs();
   });

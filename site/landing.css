@@ -28,9 +28,7 @@
 .l-bench,
 .l-matrix,
 .l-mascot,
-.l-quick,
-.l-honest,
-.l-cta {
+.l-quick {
   max-width: none;
   padding-left: 0;
   padding-right: 0;
@@ -42,8 +40,7 @@
 .l-steps,
 .l-bench,
 .l-matrix,
-.l-quick,
-.l-honest {
+.l-quick {
   padding-left: max(var(--gutter), calc((100% - var(--wide)) / 2));
   padding-right: max(var(--gutter), calc((100% - var(--wide)) / 2));
 }
@@ -132,35 +129,6 @@
 
 .l-hero .cta {
   margin-top: var(--s6);
-}
-
-/* The facts are a ledger with a rule above, not three mini cards. */
-.l-hero-facts {
-  list-style: none;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--s4) var(--s5);
-  margin: var(--s7) 0 0;
-  padding: var(--s5) 0 0;
-  border-top: 1px solid var(--line);
-}
-
-.l-hero-facts li {
-  color: var(--muted);
-  font-size: 0.82rem;
-  line-height: 1.5;
-  max-width: 24ch;
-}
-
-.l-hero-facts strong {
-  display: block;
-  color: var(--fg);
-  font-family: var(--mono);
-  font-size: 1.02rem;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  margin-bottom: 3px;
-  font-variant-numeric: tabular-nums;
 }
 
 /* ── the live window ───────────────────────────────────────────────────── */
@@ -1137,81 +1105,6 @@
   background: var(--panel);
 }
 
-/* ── 13 · the honest note ─────────────────────────────────────────────── */
-
-.l-honest {
-  padding-top: clamp(52px, 6.4vw, 94px);
-  padding-bottom: clamp(48px, 6vw, 88px);
-  border-top: 1px solid var(--line);
-}
-
-.l-honest h2 {
-  margin: 0 0 clamp(32px, 4vw, 52px);
-  max-width: 26ch;
-  font-size: clamp(1.7rem, 1.2rem + 1.9vw, 2.6rem);
-  font-weight: 550;
-  line-height: 1.1;
-  letter-spacing: -0.032em;
-}
-
-.l-honest-body {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: clamp(24px, 4vw, 56px);
-  padding-top: var(--s6);
-  border-top: 1px solid var(--line);
-}
-
-.l-honest-body p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.9rem;
-  line-height: 1.74;
-}
-
-.l-honest-body p:first-child { color: var(--fg-dim); }
-
-.l-honest code {
-  font-family: var(--mono);
-  font-size: 0.9em;
-  color: var(--fg-dim);
-}
-
-/* ── 14 · the close ───────────────────────────────────────────────────── */
-
-.l-cta {
-  position: relative;
-  display: grid;
-  place-items: center;
-  text-align: center;
-  padding: clamp(68px, 7.6vw, 116px) var(--gutter);
-  border-top: 1px solid var(--line);
-  overflow: hidden;
-  isolation: isolate;
-}
-
-.l-cta::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background:
-    radial-gradient(52% 64% at 50% 122%, oklch(0.885 0.18 95 / 0.13), transparent 72%),
-    linear-gradient(180deg, oklch(0.42 0.03 258 / 0.12) 0%, transparent 34%);
-}
-
-.l-cta h2 {
-  margin: 0 0 var(--s6);
-  max-width: 20ch;
-  font-size: clamp(2.1rem, 1.2rem + 3.6vw, 3.8rem);
-  font-weight: 550;
-  line-height: 1.02;
-  letter-spacing: -0.045em;
-  text-wrap: balance;
-}
-
-.l-cta .cta { justify-content: center; margin: 0; }
-
 /* ── responsive ───────────────────────────────────────────────────────── */
 
 @media (max-width: 1399px) {
@@ -1253,8 +1146,6 @@
   }
 
   .win .tui { height: clamp(420px, 58vh, 560px); }
-
-  .l-hero-facts { max-width: 640px; }
 
   .l-show,
   .l-show--reverse {
@@ -1316,7 +1207,6 @@
 
   .l-quick-grid { grid-template-columns: minmax(0, 1fr); }
 
-  .l-honest-body { grid-template-columns: minmax(0, 1fr); gap: var(--s5); }
 }
 
 @media (max-width: 760px) {
@@ -1357,13 +1247,6 @@
   .l-proof-cell:nth-child(3),
   .l-proof-cell:nth-child(4) { padding-top: var(--s5); }
 
-  .l-hero-facts {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--s4);
-  }
-
-  .l-hero-facts li { max-width: 34ch; }
-
   .l-package-grid { grid-template-columns: minmax(0, 1fr); }
   .l-panel,
   .l-panel:nth-child(n),
@@ -1377,9 +1260,6 @@
   .l-panel .dg { max-width: 300px; }
 
   .l-steps-row > li { grid-template-columns: 44px minmax(0, 1fr); gap: var(--s4); }
-
-  .l-cta .cta { flex-direction: column; align-items: stretch; }
-  .l-cta .btn { justify-content: center; }
 
   .l-quick-update { grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
 }
@@ -1409,6 +1289,759 @@
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .l-hero::before,
-  .l-cta::before { display: none; }
+  .l-hero::before { display: none; }
+}
+
+/* ── the first redesign pass, folded in ───────────────────────────── */
+
+/* Landing-page design pass.
+ *
+ * Loaded after landing.css. The old page was competent but monotonous:
+ * the same split header on every section, an eyebrow above each one, two
+ * consecutive data tables, hand-built wireframe diagrams, and numbers in
+ * proportional type. This file keeps the real content and the two WebGL
+ * effects and changes the presentation: one accent, one radius scale,
+ * distinct section families, real product imagery, and data that reads
+ * like an instrument rather than a spreadsheet.
+ */
+
+
+/* Type: balanced lines, real weights, tabular data. */
+h1, h2, h3, h4 {
+  text-wrap: balance;
+}
+
+.l-hero h1, .l-steps-head h2, .l-bench-head h2, .l-matrix-head h2,
+.l-package-head h2, .l-quick-head h2, .l-statement-line {
+  font-weight: 620;
+  letter-spacing: -0.045em;
+  line-height: 1.02;
+}
+
+.num, code, pre, kbd, th, td, .bench-tab, .grade, .pill, .l-proof-cell dd {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A single, quiet grain layer. Fixed and pointer-events-none so it never
+   repaints a scrolling container. */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+  opacity: 0.035;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.8'/%3E%3C/svg%3E");
+}
+
+/* Eyebrows were on every section. Keep the hero's; the rest become quiet
+   margin markers that do not compete with the headline. */
+.overline, .l-bench-head .overline, .l-matrix-head .overline,
+.toke-tag, .code-label {
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  font-weight: 650;
+  color: var(--muted);
+  border: 0;
+  background: none;
+  padding: 0;
+}
+
+.l-bench-head .overline::before, .l-matrix-head .overline::before {
+  content: "";
+  display: inline-block;
+  width: 22px;
+  height: 1px;
+  margin-right: 9px;
+  vertical-align: middle;
+  background: var(--brand);
+}
+
+/* Kill the repeated split-header: the explainer now sits under the
+   headline in one column, with a real max measure. */
+.l-steps-head, .l-bench-head, .l-matrix-head, .l-package-head, .l-quick-head {
+  display: block;
+  max-width: 880px;
+}
+
+.l-steps-head .section-sub, .l-bench-head .section-sub,
+.l-matrix-head .section-sub, .l-package-head .section-sub,
+.l-quick-head .section-sub {
+  margin-top: 18px;
+  max-width: 60ch;
+  margin-left: 0;
+}
+
+/* ── proof band: an instrument readout, not four equal cells ────────── */
+.l-proof-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 1px;
+  background: var(--line);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.l-proof-cell {
+  background: var(--bg-2);
+  padding: 22px 22px 20px;
+  border-right: 0;
+}
+
+.l-proof-cell .num {
+  font-size: clamp(1.9rem, 3.4vw, 3.1rem);
+  font-weight: 620;
+  letter-spacing: -0.05em;
+  line-height: 1;
+  color: var(--fg);
+}
+
+.l-proof-cell:nth-child(3) .num { color: var(--brand); }
+
+.l-proof-cell dt {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* ── statement: full-width typographic moment ───────────────────────── */
+.l-statement {
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.l-statement-line {
+  font-size: clamp(2rem, 5vw, 4.4rem);
+  font-weight: 600;
+  letter-spacing: -0.045em;
+}
+
+/* ── mechanism / steps: number as the visual anchor ─────────────────── */
+.l-steps-row li {
+  border-top: 1px solid var(--line);
+  padding: 20px 0;
+}
+
+.l-steps-row li::before {
+  content: attr(data-n);
+  font-size: clamp(1.8rem, 3vw, 2.7rem);
+  font-weight: 680;
+  letter-spacing: -0.06em;
+  color: var(--brand);
+  opacity: 0.8;
+  width: 76px;
+  flex: 0 0 76px;
+}
+
+.l-steps-row li .body {
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--muted);
+}
+
+.l-steps-row li strong {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+/* ── benchmarks: lead with the headline number ──────────────────────── */
+.bench-picker {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: linear-gradient(180deg, var(--panel), var(--bg-2));
+  overflow: hidden;
+}
+
+.bench-tabs {
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+
+.bench-tab {
+  border-radius: 999px;
+  padding: 8px 15px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 560;
+  transition: color 180ms ease, background 180ms ease, border-color 180ms ease;
+}
+
+.bench-tab:hover { color: var(--fg); background: rgba(255,255,255,0.04); }
+.bench-tab:active { transform: translateY(1px); }
+
+.bench-tab.active {
+  color: var(--brand-ink);
+  background: var(--brand);
+  border-color: var(--brand);
+  font-weight: 650;
+}
+
+/* The 6-column table stays (it is real data) but reads as a scoreboard. */
+.bench-panel table { width: 100%; }
+
+.bench-panel th {
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 600;
+  padding: 14px 16px;
+}
+
+.bench-panel td {
+  padding: 13px 16px;
+  font-size: 14px;
+  border-top: 1px solid rgba(255,255,255,0.055);
+}
+
+.bench-panel tbody tr { transition: background 160ms ease; }
+.bench-panel tbody tr:hover { background: rgba(255,214,15,0.045); }
+
+.bench-panel td:nth-child(3), .bench-panel td:nth-child(4) {
+  color: var(--fg);
+  font-weight: 600;
+}
+
+/* A small bar behind the hit rate, filled by components.js from the cell's
+   own number. Nothing is invented: the bar is the same datum. */
+.bench-panel td:nth-child(4) {
+  background-image: linear-gradient(90deg, var(--brand-soft) var(--bar, 0%), transparent var(--bar, 0%));
+  background-repeat: no-repeat;
+  background-size: 100% 2px;
+  background-position: 0 100%;
+}
+
+.grade {
+  border-radius: 5px;
+  font-weight: 700;
+  font-size: 12px;
+  min-width: 27px;
+  text-align: center;
+  padding: 3px 6px;
+  display: inline-block;
+}
+
+/* ── platforms: three OS cards instead of a spreadsheet ─────────────── */
+.os-cards {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr 1fr;
+  gap: 14px;
+  margin: 26px 0 18px;
+}
+
+.os-card {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 24px;
+  overflow: hidden;
+  transition: transform 220ms cubic-bezier(0.16,1,0.3,1), border-color 220ms ease;
+}
+
+.os-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(255,214,15,0.38);
+}
+
+.os-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(420px circle at var(--mx, 50%) var(--my, 0%), rgba(255,214,15,0.09), transparent 60%);
+  opacity: 0;
+  transition: opacity 220ms ease;
+  pointer-events: none;
+}
+
+.os-card:hover::after { opacity: 1; }
+
+.os-card .os-name {
+  font-size: 22px;
+  font-weight: 620;
+  letter-spacing: -0.03em;
+  color: var(--fg);
+}
+
+.os-card .os-arch {
+  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--muted);
+  margin-top: 5px;
+}
+
+.os-card ul {
+  list-style: none;
+  margin: 18px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.os-card li {
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 4px 8px;
+  background: rgba(255,255,255,0.02);
+}
+
+.os-card .pill { position: absolute; top: 22px; right: 22px; }
+
+.l-matrix details {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+
+.l-matrix details summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+  list-style: none;
+}
+
+.l-matrix details summary::after {
+  content: " +";
+  color: var(--brand);
+}
+
+.l-matrix details[open] summary::after { content: " −"; }
+
+.l-matrix details .l-matrix-scroll { margin-top: 18px; }
+
+/* ── package: real imagery, asymmetric bento ────────────────────────── */
+.l-package-grid {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr 1fr;
+  gap: 14px;
+}
+
+.l-package-grid .l-panel {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  min-height: 260px;
+}
+
+.l-package-grid .l-panel:first-child {
+  grid-row: span 2;
+  padding: 0 0 24px;
+  overflow: hidden;
+}
+
+.l-package-grid .l-panel:first-child img {
+  width: 100%;
+  max-height: 330px;
+  object-fit: contain;
+  object-position: top center;
+  display: block;
+  background: #080b11;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 22px;
+  transition: transform 600ms cubic-bezier(0.16,1,0.3,1);
+}
+
+.l-package-grid .l-panel:first-child h3,
+.l-package-grid .l-panel:first-child p {
+  padding: 0 24px;
+}
+
+.l-package-grid .l-panel:first-child:hover img { transform: scale(1.025); }
+
+.l-package-grid .l-panel--wide {
+  grid-column: span 2;
+  min-height: 200px;
+}
+
+.l-package-grid .l-panel h3 {
+  font-size: 17px;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+  margin-bottom: 8px;
+}
+
+.l-package-grid .l-panel p {
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--muted);
+  max-width: 46ch;
+}
+
+.l-package-grid .dg { margin-top: auto; }
+
+/* ── quick start: one tabbed terminal ───────────────────────────────── */
+.quick-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.quick-tab {
+  font: 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  padding: 10px 14px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-bottom: 0;
+  border-radius: 8px 8px 0 0;
+  cursor: pointer;
+}
+
+.quick-tab[aria-selected="true"] {
+  color: var(--fg);
+  background: var(--panel-2);
+  border-color: rgba(255,214,15,0.4);
+}
+
+.quick-panel pre {
+  border-radius: 0 var(--radius) var(--radius) var(--radius);
+  margin: 0;
+}
+
+/* ── buttons: one shape, tactile feedback ───────────────────────────── */
+.btn, .btn-nav, .copy, .bench-tab, .quick-tab {
+  transition: transform 160ms ease, background 180ms ease, color 180ms ease, border-color 180ms ease;
+}
+
+.btn:active, .btn-nav:active, .copy:active { transform: translateY(1px); }
+
+.btn.primary {
+  border-radius: 999px;
+  color: var(--brand-ink);
+  background: var(--brand);
+  font-weight: 650;
+}
+
+.btn.primary:hover { background: #ffe14e; }
+
+.btn.ghost {
+  border-radius: 999px;
+  border-color: var(--line);
+}
+
+/* ── footer: stop the link farm feel ────────────────────────────────── */
+.site-footer .footer-links {
+  justify-content: flex-end;
+}
+
+/* ── responsive fallbacks, declared per section ─────────────────────── */
+@media (max-width: 900px) {
+  .l-proof-row { grid-template-columns: repeat(2, 1fr); }
+  .os-cards { grid-template-columns: 1fr; }
+  .l-package-grid { grid-template-columns: 1fr; }
+  .l-package-grid .l-panel:first-child { grid-row: auto; min-height: 240px; }
+  .l-package-grid .l-panel--wide { grid-column: auto; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ==========================================================================
+   v2 · the makeover pass
+   --------------------------------------------------------------------------
+   New components only: the package bento, the benchmark summary strip, the
+   closing panel. Older section rules above still own their sections.
+   ========================================================================== */
+
+/* ── the package: an asymmetric bento, image-led ─────────────────────── */
+.l-package-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: var(--s6);
+}
+
+.l-package-grid .l-panel {
+  grid-column: span 1;
+  min-height: 240px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.l-package-grid .l-panel h3 {
+  margin: 0 0 8px;
+  font-size: 1.05rem;
+  font-weight: 620;
+  letter-spacing: -0.02em;
+}
+
+.l-package-grid .l-panel p {
+  margin: 0;
+  max-width: 46ch;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.65;
+}
+
+.l-package-grid .l-panel .dg { margin-top: auto; }
+
+.l-package-grid .l-panel.l-panel--feature {
+  position: relative;
+  grid-column: span 2;
+  grid-row: span 2;
+  min-height: 500px;
+  padding: 0;
+  overflow: hidden;
+  background: var(--bg-2);
+}
+
+.l-package-grid .l-panel.l-panel--feature img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  object-fit: cover;
+  object-position: top left;
+  border: 0;
+  background: none;
+  transition: transform 700ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.l-package-grid .l-panel.l-panel--feature:hover img { transform: scale(1.03); }
+
+.l-package-grid .l-panel.l-panel--feature::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(7, 10, 17, 0) 34%,
+    rgba(7, 10, 17, 0.72) 60%,
+    rgba(7, 10, 17, 0.97) 78%,
+    rgba(7, 10, 17, 0.99) 100%
+  );
+  pointer-events: none;
+}
+
+.l-package-grid .l-panel .l-panel-overlay {
+  position: absolute;
+  inset: auto 0 0 0;
+  z-index: 1;
+  padding: 54px 28px 30px;
+  background: linear-gradient(
+    180deg,
+    rgba(7, 10, 17, 0) 0%,
+    rgba(7, 10, 17, 0.86) 26%,
+    rgba(7, 10, 17, 0.97) 100%
+  );
+}
+
+.l-package-grid .l-panel .l-panel-overlay h3 {
+  font-size: 1.45rem;
+  letter-spacing: -0.03em;
+}
+
+.l-package-grid .l-panel .l-panel-overlay p {
+  max-width: 44ch;
+  color: var(--fg-dim);
+}
+
+.l-package-grid .l-panel--wide {
+  grid-column: span 2;
+  min-height: 240px;
+}
+
+.l-package-grid .l-panel--wide .dg { max-width: 240px; }
+
+/* ── benchmarks: the summary strip above the scoreboard ──────────────── */
+.bench-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  background: var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.bench-summary > div {
+  background: var(--bg-2);
+  padding: 16px 20px 18px;
+}
+
+.bench-summary dt {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.62rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.bench-summary dd {
+  margin: 8px 0 0;
+  color: var(--fg);
+  font-size: clamp(1.35rem, 1.1rem + 0.8vw, 1.8rem);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.bench-summary > div:nth-child(3) dd { color: var(--brand); }
+
+/* ── the close: one panel, not a disclaimer plus a second CTA ────────── */
+.l-close {
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  gap: clamp(32px, 5vw, 80px);
+  align-items: center;
+  padding: clamp(80px, 9vw, 136px) max(var(--gutter), calc((100% - var(--wide)) / 2));
+  border-top: 1px solid var(--line);
+}
+
+.l-close h2 {
+  margin: 18px 0 0;
+  font-size: clamp(2.4rem, 1.6rem + 3.4vw, 4.6rem);
+  font-weight: 600;
+  line-height: 1.02;
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+}
+
+.l-close-note {
+  margin: 24px 0 0;
+  max-width: 58ch;
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.7;
+}
+
+.l-close-note strong { color: var(--fg-dim); font-weight: 600; }
+.l-close-note code { color: var(--fg-dim); }
+
+.l-close .cta { margin-top: 32px; }
+
+.l-close-card {
+  min-width: 0;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+}
+
+.l-close-card .code-label { margin: 0 0 10px; }
+
+.l-close-card pre.code {
+  margin: 0;
+  padding: 30px 28px 32px;
+  background: var(--bg);
+}
+
+.l-close-card pre.code code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.74rem;
+  line-height: 1.75;
+}
+
+.l-close-hint {
+  margin: 14px 0 0;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.6;
+}
+
+.l-close-hint code { color: var(--fg-dim); }
+
+@media (max-width: 980px) {
+  .l-package-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .l-package-grid .l-panel.l-panel--feature { grid-column: span 2; grid-row: auto; min-height: 380px; }
+  .l-close { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 620px) {
+  .l-package-grid { grid-template-columns: minmax(0, 1fr); }
+  .l-package-grid .l-panel,
+  .l-package-grid .l-panel.l-panel--feature,
+  .l-package-grid .l-panel--wide { grid-column: span 1; }
+  .l-package-grid .l-panel.l-panel--feature { min-height: 320px; }
+  .bench-summary { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .bench-summary > div { padding: 12px 12px 14px; }
+  .l-close .cta { display: grid; gap: 12px; }
+  .l-close .btn { justify-content: center; }
+}
+
+/* ── small screens: the scoreboard keeps its four readings ───────────── */
+@media (max-width: 620px) {
+  .bench-summary dt {
+    font-size: 0.55rem;
+    letter-spacing: 0.06em;
+  }
+
+  .bench-panel table { min-width: 0; }
+
+  #benchmarks .bench-panel th {
+    padding: 9px 4px;
+    font-size: 0.52rem;
+    letter-spacing: 0.02em;
+    white-space: normal;
+    line-height: 1.3;
+  }
+
+  #benchmarks .bench-panel td {
+    padding: 9px 4px;
+    font-size: 0.72rem;
+  }
+
+  #benchmarks .bench-panel th:nth-child(5),
+  #benchmarks .bench-panel td:nth-child(5) { display: none; }
+
+  .bench-panel td code { font-size: 0.7rem; overflow-wrap: anywhere; }
+  .grade { font-size: 0.66rem; min-width: 21px; padding: 2px 4px; }
+}
+
+/* The facts row that used to sit under the hero CTAs is gone, so the
+   reserved space under it goes too. */
+.l-hero .cta { margin-bottom: 0; }
+
+/* Wide bento tiles read as one row: drawing on the left, words on the
+   right, instead of a small diagram stranded above a paragraph. */
+.l-package-grid .l-panel--wide {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  align-items: center;
+  gap: 22px;
+}
+
+.l-package-grid .l-panel--wide .dg {
+  margin-top: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 620px) {
+  .l-package-grid .l-panel--wide {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+/* The hero headline runs larger than the section default: it is the only
+   sentence on the page that has to survive the launcher beside it. */
+.l-hero h1 {
+  font-size: clamp(2.6rem, 4.6vw, 4.4rem);
+  line-height: 1.04;
 }

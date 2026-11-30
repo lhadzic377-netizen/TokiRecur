@@ -242,14 +242,12 @@ document.addEventListener("DOMContentLoaded", () => {
     document.querySelectorAll("#nav-links a[href^='#']")
   ).filter((a) => a.getAttribute("href").length > 1);
 
-  const sections = navLinks
-    .map((a) => document.querySelector(a.getAttribute("href")))
-    .filter(Boolean);
+  const sections = Array.from(document.querySelectorAll("main > section[id]"));
 
   if (sections.length) {
-    // The indicator follows the section you are actually in. An observer
-    // fires on the edge of a section, so it lit "Architecture" while the
-    // cards were on screen.
+    // The indicator follows the section you are actually in, including the
+    // ones with no nav link: walking into the package or the close clears
+    // the highlight instead of leaving the last link lit.
     const pick = () => {
       const line = window.scrollY + window.innerHeight * 0.4;
       let active = null;

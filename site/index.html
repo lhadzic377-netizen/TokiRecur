@@ -25,8 +25,7 @@
 <link rel="stylesheet" href="/landing.css?v=1">
 <link rel="stylesheet" href="/splash-cursor.css">
 <link rel="stylesheet" href="/liquid-chrome.css">
-<link rel="stylesheet" href="/redesign.css">
-<noscript><style>.{ opacity: 1 !important; transform: none !important; }</style></noscript>
+<noscript><style>.reveal { opacity: 1 !important; transform: none !important; }</style></noscript>
 <script src="/head.js"></script>
 </head>
 <body>
@@ -73,11 +72,6 @@
         </a>
         <a class="btn ghost" href="#benchmarks">See measured results</a>
       </div>
-      <ul class="l-hero-facts reveal">
-        <li><strong>97.1%</strong> cache hit rate on the summarization workload</li>
-        <li><strong>Zero</strong> patches to llama-server, to your client, to your model</li>
-        <li><strong>Seven</strong> llama-server backends: CUDA, ROCm, SYCL, Vulkan, Metal, OpenVINO, CPU</li>
-      </ul>
     </div>
 
     <figure class="l-hero-media reveal">
@@ -221,30 +215,36 @@
       <p class="section-sub">The daemon is only half of it. These are the parts you get on the same install.</p>
     </div>
     <ul class="l-package-grid">
-      <li class="l-panel">
+      <li class="l-panel l-panel--feature">
         <img src="/img/launcher-live.webp" alt="The Toki Recur launcher with its model and harness list" width="1302" height="701" loading="lazy">
-        <h3>Drop-in cache</h3>
-        <p>Point any OpenAI-compatible client at the toki daemon. Prompts that share a prefix return instantly.</p>
+        <div class="l-panel-overlay">
+          <h3>Drop-in cache</h3>
+          <p>Point any OpenAI-compatible client at the toki daemon. Prompts that share a prefix return instantly.</p>
+        </div>
       </li>
-      <li class="l-panel">
+      <li class="l-panel l-panel--wide">
         <!--DIAGRAM:dg-fanout-->
-        <h3>Live reuse</h3>
-        <p>Prompts that begin with the same tokens reuse the slot that already holds them. The match is exact, token for token.</p>
+        <div>
+          <h3>Live reuse</h3>
+          <p>Prompts that begin with the same tokens reuse the slot that already holds them. The match is exact, token for token.</p>
+        </div>
       </li>
       <li class="l-panel">
         <!--DIAGRAM:dg-pools-->
         <h3>Hot prefixes stay resident</h3>
-        <p>The most-reused prefixes get slots held across requests instead of being recycled every turn, so a long system prompt stays warm. The pool evicts least-recently-used slots when it is full.</p>
+        <p>The most-reused prefixes get slots held across requests instead of being recycled every turn, so a long system prompt stays warm.</p>
       </li>
       <li class="l-panel">
         <!--DIAGRAM:dg-ram-->
         <h3>RAM-aware by default</h3>
         <p>The daemon reads the GGUF header, fits the KV cache into the machine's memory, and advertises the real context to clients.</p>
       </li>
-      <li class="l-panel">
+      <li class="l-panel l-panel--wide">
         <!--DIAGRAM:dg-bench-->
-        <h3>Benchmark harness</h3>
-        <p>Run real workloads, agent loops, RAG chunks, adversarial prompts, and report cache-hit rates vs. a fresh cache.</p>
+        <div>
+          <h3>Benchmark harness</h3>
+          <p>Run real workloads, agent loops, RAG chunks, adversarial prompts, and report cache-hit rates vs. a fresh cache.</p>
+        </div>
       </li>
       <li class="l-panel l-panel--wide">
         <!--DIAGRAM:dg-interfaces-->
@@ -264,11 +264,11 @@
     </div>
     <div class="l-steps-grid">
       <ol class="l-steps-row">
-        <li  data-n="01"><span class="body"><strong>Boot</strong>, <code>toki model use</code> starts llama-server plus the toki
+        <li  data-n="01"><span class="body"><strong>Boot.</strong> <code>toki model use</code> starts llama-server plus the toki
           daemon, wires your CLI tools at it, and writes the effective context it can actually hold.</span></li>
-        <li  data-n="02"><span class="body"><strong>Stream</strong>, clients call the daemon's OpenAI-compatible API. Shared
+        <li  data-n="02"><span class="body"><strong>Stream.</strong> Clients call the daemon's OpenAI-compatible API. Shared
           prefixes hit the cached KV blocks instead of re-running the model.</span></li>
-        <li  data-n="03"><span class="body"><strong>Reuse</strong>, the slot keeps the computed prefix in memory, so a later request
+        <li  data-n="03"><span class="body"><strong>Reuse.</strong> The slot keeps the computed prefix in memory, so a later request
           that begins with the same tokens reads it back instead of prefilling. A restart, a spill or an eviction starts cold.</span></li>
       </ol>
       <figure class="l-loop" aria-label="A prompt is computed once and then replayed from memory">
@@ -306,6 +306,11 @@
       <p class="section-sub">Measured on an AMD Ryzen AI MAX+ 395 (Ryzen AI Halo) via llama-server. Four models, nine workloads each.</p>
     </div>
     <div class="bench-picker">
+      <dl class="bench-summary" aria-live="polite" aria-label="Summary of the selected model">
+        <div><dt>best TTFT</dt><dd data-bench="ttft">—</dd></div>
+        <div><dt>best prefill</dt><dd data-bench="prefill">—</dd></div>
+        <div><dt>mean hit rate</dt><dd data-bench="hit">—</dd></div>
+      </dl>
       <div class="bench-tabs" role="tablist" aria-label="Benchmarked models">
         <button type="button" class="bench-tab active" id="tab-m9b" role="tab" aria-selected="true" aria-controls="m9b" tabindex="0" data-model="m9b">Qwen3.5-9B-Q4_K_M</button>
         <button type="button" class="bench-tab" id="tab-m35b" role="tab" aria-selected="false" aria-controls="m35b" tabindex="-1" data-model="m35b">Qwen3.6-35B-A3B (UD-Q4_K_M)</button>
@@ -315,7 +320,7 @@
       <div class="table-wrap bench-panel active" id="m9b" role="tabpanel" tabindex="0" aria-labelledby="tab-m9b">
         <table>
           <thead>
-            <tr><th>Workload</th><th>TTFT&nbsp;Δ</th><th>Prefill&nbsp;Δ</th><th>Hit</th><th>Score</th><th>Grade</th></tr>
+            <tr><th>Workload</th><th>TTFT Δ</th><th>Prefill Δ</th><th>Hit</th><th>Score</th><th>Grade</th></tr>
           </thead>
           <tbody>
             <tr ><td><code>realistic_mixed</code></td><td>+66.8%</td><td>+560.9%</td><td>88.1%</td><td>84.4</td><td><span class="grade">A</span></td></tr>
@@ -333,7 +338,7 @@
       <div class="table-wrap bench-panel" id="m35b" role="tabpanel" tabindex="0" aria-labelledby="tab-m35b" hidden>
         <table>
           <thead>
-            <tr><th>Workload</th><th>TTFT&nbsp;Δ</th><th>Prefill&nbsp;Δ</th><th>Hit</th><th>Score</th><th>Grade</th></tr>
+            <tr><th>Workload</th><th>TTFT Δ</th><th>Prefill Δ</th><th>Hit</th><th>Score</th><th>Grade</th></tr>
           </thead>
           <tbody>
             <tr ><td><code>realistic_mixed</code></td><td>+74.2%</td><td>+685.3%</td><td>87.6%</td><td>86.8</td><td><span class="grade">A</span></td></tr>
@@ -351,7 +356,7 @@
       <div class="table-wrap bench-panel" id="m27b" role="tabpanel" tabindex="0" aria-labelledby="tab-m27b" hidden>
         <table>
           <thead>
-            <tr><th>Workload</th><th>TTFT&nbsp;Δ</th><th>Prefill&nbsp;Δ</th><th>Hit</th><th>Score</th><th>Grade</th></tr>
+            <tr><th>Workload</th><th>TTFT Δ</th><th>Prefill Δ</th><th>Hit</th><th>Score</th><th>Grade</th></tr>
           </thead>
           <tbody>
             <tr >
@@ -396,7 +401,7 @@
       <div class="table-wrap bench-panel" id="m122b" role="tabpanel" tabindex="0" aria-labelledby="tab-m122b" hidden>
         <table>
           <thead>
-            <tr><th>Workload</th><th>TTFT&nbsp;Δ</th><th>Prefill&nbsp;Δ</th><th>Hit</th><th>Score</th><th>Grade</th></tr>
+            <tr><th>Workload</th><th>TTFT Δ</th><th>Prefill Δ</th><th>Hit</th><th>Score</th><th>Grade</th></tr>
           </thead>
           <tbody>
             <tr >
@@ -528,12 +533,11 @@
     <div class="l-mascot-copy">
       <span class="toke-tag">Mascot</span>
       <h2>Meet toki.</h2>
-      <p>toki is the mascot of Toki Recur, the bear who recurs. He wears the recycle
-        symbol because the whole product is one idea: <em>don't recompute what you've already read.</em>
-        Long system prompts, RAG corpora, agent tool definitions, all get computed once, then
-        read from cache on later requests that share the prefix.</p>
-      <p>He's here to remind you that cache reuse is the boring superpower underneath every fast
-        local model.</p>
+      <p>toki is the bear who recurs. He wears the recycle symbol because the whole
+        product is one idea: <em>don't recompute what you've already read.</em> Long system
+        prompts, RAG corpora, agent tool definitions — computed once, then read from cache
+        on later requests that share the prefix.</p>
+      <p>Cache reuse is the boring superpower underneath every fast local model.</p>
     </div>
   </section>
 
@@ -584,27 +588,29 @@ toki</code></pre>
       yellow progress bar while the real output still streams live.</p>
   </section>
 
-  <!-- ── 12 · the honest note ─────────────────────────────────────────── -->
-  <section class="l-honest">
-    <p class="overline">A note on compatibility</p>
-    <h2>Some models work. Some need a tweak. I'm honest about it.</h2>
-    <div class="l-honest-body">
-      <p><code>toki model pull</code> accepts any public GGUF repo on Hugging Face, so the answer to "does this model work?" depends on the model, the quant, and your hardware. Some GGUFs boot clean and chat on the first try. Others need a chat template swap, a smaller context, a different quant, or a small edit to the registry. I test what I recommend and fix what I ship, but I won't pretend every combination works the same.</p>
-      <p>It will keep getting better. The failure modes I hit this week (broken chat templates, runtime crashes on a quant, ETXTBSY on a binary swap) feed the next round of fixes. Better auto-detection, fewer surprises, more recovery paths baked in. The project is MIT licensed, and the path from "this model is broken" to "this model works" is one fix away.</p>
-      <p>Tested on a small set of machines: AMD Strix Halo (Linux), M2 (macOS), Intel i7-8650U (Windows), Intel Core Ultra 155U (Linux), GTX 1650 Mobile (Windows). That's five configs, not a hardware matrix. Different GPU, different VRAM, different kernel, different driver; any one of them can change the outcome. That's where the next bug report usually comes from.</p>
+  <!-- ── 12 · the close ───────────────────────────────────────────────── -->
+  <section class="l-close" id="close">
+    <div class="l-close-copy">
+      <p class="overline">Before you install</p>
+      <h2 class="reveal">Your server. Your cache.<br>Your tokens.</h2>
+      <p class="l-close-note reveal"><strong>Some models work, some need a tweak.</strong> <code>toki model pull</code> accepts any public GGUF repo, so whether a given model works depends on the model, the quant, and your hardware. Some boot clean; others need a chat-template swap, a smaller context, or a different quant. Failures get fixed and feed the next release. Tested on five machines, not a hardware matrix: AMD Strix Halo, M2, i7-8650U, Core Ultra 155U, GTX 1650 Mobile.</p>
+      <div class="cta reveal">
+        <a class="btn primary" href="https://github.com/lhadzic377-netizen/TokiRecur" target="_blank" rel="noopener">Get it on GitHub
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+        </a>
+        <a class="btn ghost" href="/docs/">Read the docs</a>
+      </div>
     </div>
+    <aside class="l-close-card reveal" aria-label="Install command">
+      <p class="code-label">Start here</p>
+      <pre class="code"><code>git clone \
+  https://github.com/lhadzic377-netizen/TokiRecur.git
+cd TokiRecur
+./install.sh</code></pre>
+      <p class="l-close-hint">macOS and Linux. On Windows, run <code>install.bat</code>.</p>
+    </aside>
   </section>
 
-  <!-- ── 13 · the close ───────────────────────────────────────────────── -->
-  <section class="l-cta">
-    <h2 class="reveal">Your server. Your cache. Your tokens.</h2>
-    <div class="cta reveal">
-      <a class="btn primary" href="https://github.com/lhadzic377-netizen/TokiRecur" target="_blank" rel="noopener">Get it on GitHub
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
-      </a>
-      <a class="btn ghost" href="/docs/">Read the docs</a>
-    </div>
-  </section>
 </main>
 
 <footer>
