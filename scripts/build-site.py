@@ -41,6 +41,8 @@ PUBLIC_FILES = (
     "splash-cursor.css",
     "liquid-chrome.js",
     "liquid-chrome.css",
+    "liquid-glass.css",
+    "liquid-glass.js",
     "material.css",
     "material.js",
     "components.js",

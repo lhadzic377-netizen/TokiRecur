@@ -26,6 +26,8 @@
 <link rel="stylesheet" href="/splash-cursor.css">
 <link rel="stylesheet" href="/liquid-chrome.css">
 <link rel="stylesheet" href="/material.css">
+<link rel="stylesheet" href="/liquid-glass.css">
+<script src="/liquid-glass.js" defer></script>
 <script src="/material.js" defer></script>
 <noscript><style>.reveal { opacity: 1 !important; transform: none !important; }</style></noscript>
 <script src="/head.js"></script>
@@ -72,7 +74,7 @@
           Install and run
           <span class="btn-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none"><path d="M2 8h11M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
         </a>
-        <a class="btn ghost" href="#benchmarks">See measured results</a>
+        <a class="btn ghost glass-surface" href="#benchmarks" data-distortion-scale="-140" data-displace="0.4">See measured results</a>
       </div>
     </div>
 
@@ -81,7 +83,7 @@
         <div class="win-bar">
           <span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span>
           <span class="win-title">toki, the launcher</span>
-          <span class="win-chip">live in this tab</span>
+          <span class="win-chip glass-surface" data-distortion-scale="-70" data-displace="0.2">live in this tab</span>
         </div>
         <p class="sr-only" id="tui-summary">The toki launcher: the agents it can start, the model in use, and the settings. Use the arrow keys to move, Enter to open, S for the settings, and the right arrow for the model list. Nothing here is connected to a model.</p>
         <div class="tui" data-tui aria-describedby="tui-summary"></div>
@@ -611,7 +613,7 @@ toki</code></pre>
         <a class="btn primary" href="https://github.com/lhadzic377-netizen/TokiRecur" target="_blank" rel="noopener">Get it on GitHub
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
         </a>
-        <a class="btn ghost" href="/docs/">Read the docs</a>
+        <a class="btn ghost glass-surface" href="/docs/" data-distortion-scale="-140" data-displace="0.4">Read the docs</a>
       </div>
     </div>
     <aside class="l-close-card reveal" aria-label="Install command">
