@@ -2,18 +2,16 @@ FROM rocm/pytorch:latest
 
 ARG HIP_ARCH=gfx1151
 ARG UMA=ON
+ARG LLAMA_CPP_TAG=b13077
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential cmake git libcurl4-openssl-dev \
         libssl-dev libstdc++6 ninja-build wget ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Build llama.cpp with the KV cache patch.
+# Build the upstream server. Its native slot API needs no historical KV patch.
 WORKDIR /opt
-COPY patches/llama-server-kv-endpoints.diff /patches/llama-server-kv-endpoints.diff
-RUN git clone --depth 1 https://github.com/ggml-org/llama.cpp.git \
-    && cd llama.cpp \
-    && git apply /patches/llama-server-kv-endpoints.diff
+RUN git clone --depth 1 --branch "${LLAMA_CPP_TAG}" https://github.com/ggml-org/llama.cpp.git
 
 WORKDIR /opt/llama.cpp
 RUN mkdir -p build && cd build \
@@ -23,6 +21,7 @@ RUN mkdir -p build && cd build \
         -DGGML_HIP_UMA=${UMA} \
         -DCMAKE_BUILD_TYPE=Release \
         -DBUILD_SHARED_LIBS=ON \
+        -DLLAMA_USE_PREBUILT_UI=OFF \
     && cmake --build . --config Release --target llama-server -j$(nproc)
 
 # Python deps + app. Copy everything before installing so the editable

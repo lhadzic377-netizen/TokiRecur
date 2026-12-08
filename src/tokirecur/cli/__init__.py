@@ -3290,8 +3290,8 @@ def _version_banner(stdout: str, stderr: str) -> str:
 
 @model.command("install-llama")
 @click.option("--tag", default=None,
-              help="llama.cpp release tag to install, e.g. b6400 "
-                   "(default: latest).")
+              help="llama.cpp binary build tag to install, e.g. b13077 "
+                   "(default: newest with a matching asset).")
 @click.option("--to", "dest", default=None,
               help="Install directory (default: the toki state bin dir).")
 @click.option("--name", default=None,

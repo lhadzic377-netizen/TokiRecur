@@ -193,6 +193,35 @@ def test_pick_asset_b12024_cudart_pairing():
         assert got["name"] == expected
 
 
+# b13077 ships CUDA 13.5; keep the older fixtures above to check
+# explicit installs of earlier binary builds too.
+@pytest.mark.parametrize(
+    "os_name,arch,archive,runtime",
+    [
+        ("ubuntu", "x64", "llama-b13077-bin-ubuntu-cuda-13.5-x64.tar.gz",
+         "cudart-llama-b13077-bin-ubuntu-cuda-13.5-x64.tar.gz"),
+        ("ubuntu", "arm64", "llama-b13077-bin-ubuntu-cuda-13.5-arm64.tar.gz",
+         "cudart-llama-b13077-bin-ubuntu-cuda-13.5-arm64.tar.gz"),
+        ("windows", "x64", "llama-b13077-bin-win-cuda-13.5-x64.zip",
+         "cudart-llama-bin-win-cuda-13.5-x64.zip"),
+        ("windows", "arm64", "llama-b13077-bin-win-cuda-13.5-arm64.zip",
+         "cudart-llama-bin-win-cuda-13.5-arm64.zip"),
+    ],
+)
+def test_pick_asset_b13077_cuda_pairing(os_name, arch, archive, runtime):
+    from tokirecur.cli import _find_cuda_runtime_asset
+
+    other_arch = "arm64" if arch == "x64" else "x64"
+    assets = [{"name": n} for n in (
+        runtime, runtime.replace(arch, other_arch),
+        archive.replace(arch, other_arch), archive,
+    )]
+    selected, backend = _pick_asset(assets, _asset_patterns(os_name, arch))
+    assert backend == "cuda"
+    assert selected["name"] == archive
+    assert _find_cuda_runtime_asset(assets, selected["name"])["name"] == runtime
+
+
 def test_fallback_patterns_are_vendor_compatible():
     """A missing GPU asset must not fall through to another vendor."""
     from tokirecur.cli import _fallback_patterns

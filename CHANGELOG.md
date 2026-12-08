@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+- Build the ROCm container with upstream llama.cpp `b13077`, without the
+  historical KV patch. The binary installer still selects the newest
+  compatible build by default.
+
 ## [0.4.0] - 2026-12-08
 
 ### Added
