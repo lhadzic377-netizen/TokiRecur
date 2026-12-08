@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="344" height="60" viewBox="0 0 344 60" role="img">
+  <title>Toki Recur</title>
+  <rect x=".5" y=".5" width="343" height="59" rx="10" fill="#141514" stroke="#383932"/>
+  <path d="m17 23 8 7-8 7m13 0h8" fill="none" stroke="#ffd60f" stroke-width="3"/>
+  <path d="M49 15v30" stroke="#45453b"/>
+  <g transform="translate(63 17)" fill="#f4f2e8">
+    <path d="M0 0h23v5h-9v21H9V5H0z"/>
+    <path transform="translate(29)" d="M4 0h14l4 4v18l-4 4H4l-4-4V4zm1 5v16h12V5z" fill-rule="evenodd"/>
+    <path transform="translate(57)" d="M0 0h5v11L16 0h7L10 13l13 13h-7L5 15v11H0z"/>
+    <path transform="translate(85)" d="M0 0h15v5h-5v16h5v5H0v-5h5V5H0z"/>
+  </g>
+  <g transform="translate(176 17)" fill="#ffd60f">
+    <path d="M0 0h17l5 5v7l-5 5h-2l8 9h-7l-8-9H5v9H0zm5 5v7h12V5z" fill-rule="evenodd"/>
+    <path transform="translate(29)" d="M0 0h21v5H5v6h12v5H5v5h16v5H0z"/>
+    <path transform="translate(56)" d="M4 0h18v5H5v16h17v5H4l-4-4V4z"/>
+    <path transform="translate(84)" d="M0 0h5v21h12V0h5v22l-4 4H4l-4-4z"/>
+    <path transform="translate(112)" d="M0 0h17l5 5v7l-5 5h-2l8 9h-7l-8-9H5v9H0zm5 5v7h12V5z" fill-rule="evenodd"/>
+  </g>
+  <path d="M323 39h6v4h-6z" fill="#7c6822"/>
+</svg>

@@ -1,4 +1,20 @@
-# Toki Recur
+<p align="center">
+  <a href="https://tokirecur.com/"><img src="docs/site-hero.png" width="680" alt="Toki Recur website: Run the same prompt prefix once, with a diagram of llama.cpp KV cache reuse"></a>
+</p>
+
+<h1 align="center">
+  <img src="docs/readme-wordmark.svg" width="344" alt="Toki Recur">
+</h1>
+
+<p align="center">
+  <a href="https://github.com/lhadzic377-netizen/TokiRecur/releases"><img src="https://img.shields.io/github/v/release/lhadzic377-netizen/TokiRecur?label=release&amp;color=ffd60f" alt="Latest GitHub release"></a>
+  <a href="https://github.com/lhadzic377-netizen/TokiRecur/actions/workflows/ci.yml"><img src="https://github.com/lhadzic377-netizen/TokiRecur/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status on main"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-ffd60f" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <a href="#install">Install</a> · <a href="#launcher-preview">Launcher preview</a> · <a href="https://tokirecur.com/docs/">Docs</a> · <a href="#benchmarks">Benchmarks</a>
+</p>
 
 Toki Recur is an open-source **local LLM runner, GGUF model manager, and coding-agent launcher** built around llama.cpp. Use it to run models from Hugging Face or your own GGUF files, chat in a terminal or browser, or connect coding agents to a local API. Its **KV prefix cache** can skip repeated prompt work when requests share the same opening tokens.
 
@@ -33,11 +49,13 @@ toki tui
 
 Use `toki web` for browser chat or `toki` for the model and agent launcher. `--use` starts the model and its API, updates supported client configs when applicable, and can stop competing model stacks. To download without making those changes, omit `--use`.
 
+## Launcher preview
+
 <p align="center">
-  <a href="https://tokirecur.com/"><img src="docs/site-hero.png" width="821" height="807" alt="Toki Recur homepage showing a shared-prefix diagram and the best measured benchmark run"></a>
+  <a href="site/img/launcher-live.webp"><img src="docs/readme-launcher.png" width="640" alt="Real Toki Recur terminal launcher showing a local GGUF model, the coding agent menu, and running llama-server and daemon status"></a>
 </p>
 
-[Project website](https://tokirecur.com/) · [Documentation](https://tokirecur.com/docs/) · [Benchmarks](https://tokirecur.com/docs/benchmark) · [MIT license](LICENSE)
+Run `toki` to open this launcher. Pick a local model and start an installed coding agent from the same menu. See the [launcher guide](https://tokirecur.com/docs/interfaces#launcher) for keyboard shortcuts and model settings.
 
 ## What can you do with Toki Recur?
 
