@@ -7,14 +7,14 @@ marker, and the opencode / mimo / openclaw / hermes config writers
 
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import pytest
 import yaml
 from click.testing import CliRunner
 from tomllib import load as toml_load
 
-from tokirecur import ctl
+from tokirecur import ctl, ggufsplit
 
 
 @pytest.fixture
@@ -1412,10 +1412,13 @@ def test_gguf_split_siblings_none_for_non_split():
     assert ctl._gguf_split_siblings("model-00001-of-00003.bin") is None
 
 
-def test_pull_downloads_all_exact_siblings(env, hf):
+@pytest.mark.parametrize("windows_paths", [False, True], ids=["native", "windows-paths"])
+def test_pull_downloads_all_exact_siblings(env, hf, monkeypatch, windows_paths):
     """Picking one shard of a split must pull every sibling — otherwise
     llama-server fails to load the model with
     'failed to open GGUF file ... (No such file or directory)'."""
+    if windows_paths:
+        monkeypatch.setattr(ggufsplit, "Path", PureWindowsPath)
     hf["repo_files"] = [
         "UD-Q4_K_M/Qwen3.5-122B-A10B-UD-Q4_K_M-00001-of-00003.gguf",
         "UD-Q4_K_M/Qwen3.5-122B-A10B-UD-Q4_K_M-00002-of-00003.gguf",
@@ -1426,7 +1429,12 @@ def test_pull_downloads_all_exact_siblings(env, hf):
     # gguf points at the first part (the entry-point llama-server loads),
     # not some random middle shard.
     spec = ctl.get_model("qwen122")
-    assert spec.gguf.endswith("00001-of-00003.gguf")
+    first = Path(spec.gguf)
+    assert first.parent.name == "UD-Q4_K_M"
+    assert first.name == hf["repo_files"][0].rsplit("/", 1)[1]
+    assert sorted(p.name for p in first.parent.glob("*.gguf")) == [
+        name.rsplit("/", 1)[1] for name in hf["repo_files"]
+    ]
 
 def test_cli_picker_interactive_and_eof_fallback():
     import click

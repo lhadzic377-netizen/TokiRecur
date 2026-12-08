@@ -32,6 +32,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - Concurrent model pulls no longer lose each other's registry entries or
   allocate the same ports.
+- Windows can pull split GGUF models stored in Hub subdirectories.
 - Backend installs validate published digests when available and probe the
   staged binary before replacement. Explicit GPU requests do not silently
   downgrade to CPU.

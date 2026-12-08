@@ -23,7 +23,7 @@ from __future__ import annotations
 import re
 import struct
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePath
 
 _MAGIC = b"GGUF"
 
@@ -195,7 +195,7 @@ def read_split_info_bytes(data: bytes) -> SplitInfo | None:
         return None
 
 
-def expected_part_names(first_part: Path | str, info: SplitInfo) -> list[str]:
+def expected_part_names(first_part: PurePath | str, info: SplitInfo) -> list[str]:
     """The names llama.cpp will look for, in order.
 
     This mirrors llama.cpp exactly: ``llama_split_prefix`` strips the
@@ -205,8 +205,9 @@ def expected_part_names(first_part: Path | str, info: SplitInfo) -> list[str]:
     taken from the file's own header rather than from its name. A
     repository whose filename disagrees with its header therefore gets
     the names llama.cpp actually looks for, not the ones it spells.
+    Preserve an explicit path flavor for repository-relative names.
     """
-    path = Path(first_part)
+    path = first_part if isinstance(first_part, PurePath) else Path(first_part)
     name = path.name
     m = _PART_RE.match(name)
     if not m:

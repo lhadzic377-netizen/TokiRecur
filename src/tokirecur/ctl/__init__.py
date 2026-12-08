@@ -28,7 +28,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import click
@@ -2171,7 +2171,7 @@ def _download_model_files(repo: str, directory: Path, filename: str,
     if len(parts) > 1:
         if not info or info.index != 0 or info.count != len(parts):
             raise RuntimeError(f"GGUF split header disagrees with the file list: {first.name}")
-        names = expected_part_names(filename, info)
+        names = expected_part_names(PurePosixPath(filename), info)
         if len(names) != len(parts):
             raise RuntimeError(f"could not resolve llama.cpp split filenames for {filename}")
         for index, (part, name) in enumerate(zip(parts, names, strict=True)):
