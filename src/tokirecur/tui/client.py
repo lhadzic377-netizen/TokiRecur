@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
@@ -227,7 +227,7 @@ class DaemonClient:
         max_tokens: int = 256,
         temperature: float = 0.0,
         history: list[dict] | None = None,
-    ) -> AsyncIterator[dict[str, Any]]:
+    ) -> AsyncGenerator[dict[str, Any], None]:
         """Stream a completion. Yields dict events.
 
         Event types:

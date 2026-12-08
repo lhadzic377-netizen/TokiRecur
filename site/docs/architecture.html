@@ -3,100 +3,115 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Architecture: Toki Recur Docs</title>
-<meta name="description" content="The 5-step recycling algorithm, how in-memory slot routing works, and why the disk KV layer was removed.">
-<meta property="og:title" content="Architecture: Toki Recur Docs">
-<meta property="og:description" content="The 5-step recycling algorithm, how in-memory slot routing works, and why the disk KV layer was removed.">
+<title>How Toki Recur Reuses the llama.cpp KV Cache</title>
+<meta name="description" content="Learn how Toki Recur matches exact prompt prefixes, routes requests to llama-server slots, and handles in-memory KV cache reuse.">
+<meta property="og:title" content="How Toki Recur Reuses the llama.cpp KV Cache">
+<meta property="og:description" content="Learn how Toki Recur matches exact prompt prefixes, routes requests to llama-server slots, and handles in-memory KV cache reuse.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://tokirecur.com/docs/architecture.html">
 <meta property="og:site_name" content="Toki Recur">
 <meta property="og:image" content="https://tokirecur.com/img/toki-bear.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Architecture: Toki Recur Docs">
-<meta name="twitter:description" content="The 5-step recycling algorithm, how in-memory slot routing works, and why the disk KV layer was removed.">
+<meta name="twitter:title" content="How Toki Recur Reuses the llama.cpp KV Cache">
+<meta name="twitter:description" content="Learn how Toki Recur matches exact prompt prefixes, routes requests to llama-server slots, and handles in-memory KV cache reuse.">
 <meta name="twitter:image" content="https://tokirecur.com/img/toki-bear.jpg">
 <link rel="canonical" href="https://tokirecur.com/docs/architecture.html">
-<meta name="theme-color" content="#08090b">
+<meta name="theme-color" content="#101110">
 <link rel="icon" href="/favicon.png" type="image/png" sizes="any">
+<link rel="preload" href="/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/fonts.css">
+<link rel="stylesheet" href="/theme.css">
 <link rel="stylesheet" href="/docs/docs.css">
-<noscript><style>.reveal { opacity: 1 !important; transform: none !important; }</style></noscript>
-<script src="/head.js"></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar">
   <nav aria-label="Main navigation">
-    <a class="brand" href="/" aria-label="Toki Recur home"><img class="logo" src="/img/logo.webp" alt="" width="36" height="36"> Toki Recur</a>
+    <a class="brand" href="/" aria-label="Toki Recur home"><img class="logo" src="/img/logo.webp" alt="" width="28" height="28"><span>toki <span class="wordmark-accent">recur</span></span></a>
     <div class="links">
-      <a href="/">Home</a>
-      <a href="/docs/" class="active" aria-current="page">Docs</a>
-      <a href="https://github.com/lhadzic377-netizen/TokiRecur" target="_blank" rel="noopener">GitHub</a>
+      <a href="/docs/">Docs</a>
+      <a class="github" href="https://github.com/lhadzic377-netizen/TokiRecur">GitHub</a>
     </div>
   </nav>
 </header>
 
 <div class="layout">
-  <aside class="sidebar" aria-label="Documentation">
-    <div class="doc-title">Documentation</div>
-    <a href="/docs/">Overview</a>
-    <a href="/docs/install">Install</a>
-    <a href="/docs/quickstart">Quick start</a>
-    <a href="/docs/commands">Command reference</a>
-    <a href="/docs/interfaces">Launcher &amp; shells</a>
-    <a href="/docs/architecture" class="active" aria-current="page">Architecture</a>
-    <a href="/docs/api">API reference</a>
-    <a href="/docs/benchmark">Benchmark</a>
-    <a href="/docs/deploy">Production deploy</a>
-    <a href="/docs/development">Development</a>
-  </aside>
+  <nav class="sidebar" aria-label="Documentation">
+    <button class="docs-menu" type="button" aria-controls="docs-links" hidden>Browse docs<span aria-hidden="true"></span></button>
+    <div class="sidebar-links" id="docs-links">
+      <p class="sidebar-label">Get started</p>
+      <a href="/docs/">Overview</a>
+      <a href="/docs/install">Install</a>
+      <a href="/docs/quickstart">Quick start</a>
+      <p class="sidebar-label">Reference</p>
+      <a href="/docs/commands">Command reference</a>
+      <a href="/docs/interfaces">Launcher &amp; shells</a>
+      <a href="/docs/architecture" aria-current="page">Architecture</a>
+      <a href="/docs/api">API reference</a>
+      <p class="sidebar-label">Project</p>
+      <a href="/docs/benchmark">Benchmark</a>
+      <a href="/docs/deploy">Production deploy</a>
+      <a href="/docs/development">Development</a>
+    </div>
+  </nav>
 
   <main class="doc" id="main" tabindex="-1">
-    <h1 class="reveal">Architecture</h1>
+    <div class="doc-intro">
+    <nav class="breadcrumbs" aria-label="Breadcrumb">
+      <ol itemscope itemtype="https://schema.org/BreadcrumbList">
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><a itemprop="item" href="/"><span itemprop="name">Home</span></a><meta itemprop="position" content="1"></li>
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><a itemprop="item" href="/docs/"><span itemprop="name">Docs</span></a><meta itemprop="position" content="2"></li>
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><span itemprop="name" aria-current="page">Architecture</span><meta itemprop="position" content="3"></li>
+      </ol>
+    </nav>
+    <h1>KV cache architecture</h1>
+    <p class="doc-lead">Toki Recur sits between a client and llama-server. When a prompt starts with an exact token prefix already held in a slot, the server can reuse that KV state and prefill only the unmatched suffix.</p>
+    </div>
+    <nav class="doc-toc" aria-label="On this page">
+      <p>On this page</p>
+      <ol>
+        <li><a href="#targets">Backends and targets</a></li>
+        <li><a href="#disk-layer">Does the KV cache survive a restart?</a></li>
+        <li><a href="#architectural-improvements">Slot reservations, hits, and lookup</a></li>
+        <li><a href="#in-memory-cache">What makes a request warm?</a></li>
+      </ol>
+    </nav>
+    <div class="doc-body">
 
-    <pre class="reveal"><code>┌─────────────────┐      ┌──────────────────┐      ┌────────────────┐
-│  Client / agent │ ───► │  toki (daemon)   │ ───► │  llama-server  │
-│  (OpenAI API)   │      │                  │      │  (any backend) │
-└─────────────────┘      └──────────────────┘      └────────────────┘
-                         │  embedding + index │
-                         │  SQLite metadata   │
-                         └────────────────────┘</code></pre>
-
-    <p><code>tokid</code> (the daemon) is a small FastAPI service that sits in front of <code>llama-server</code>. It intercepts requests and runs the <strong>5-step recycling algorithm</strong>:</p>
+    <pre tabindex="0"><code>Client → Toki daemon → token-prefix routing → llama-server slot (KV in RAM)
+                    ↳ prompt index (SQLite) → cache lookup API</code></pre>
+    <p>The daemon selects a slot; llama-server applies the model's prompt template and decides how much KV state it can actually reuse.</p>
     <ol>
-      <li>Embed the incoming prompt.</li>
-      <li>Find the most similar cached prompt via cosine similarity.</li>
-      <li>Verify exact prefix match on token IDs.</li>
-      <li>If hit: route to the llama-server slot that already holds that prefix (<code>cache_prompt=true</code>); only the novel tokens are prefilled.</li>
-      <li>If miss: the normal full prefill runs, and that slot's KV stays in memory for the next request.</li>
+      <li>Tokenize the routing text. For chat, this is derived from the messages and is not the backend's fully rendered prompt.</li>
+      <li>Prefer an existing session pin, then a matching reserved slot. Otherwise use the longest exact prefix among tracked slots, preferring a free slot on ties. With no match, prefer an unused, unreserved slot.</li>
+      <li>Send the request with llama-server's <code>id_slot</code>. The backend reuses compatible resident state with <code>cache_prompt</code>; if a slot spills, Toki requests a fresh prefill.</li>
     </ol>
-
-    <h2>Targets</h2>
+    <h2 id="targets">Backends and targets</h2>
+    <p>Ordinary reuse works with compatible llama-server builds across the platforms in the <a href="/docs/install#platforms">install guide</a>. The published benchmarks use an AMD Ryzen AI MAX+ 395 with ROCm and unified memory. An MLX backend can serve inference but does not provide the llama-server tokenization and slot APIs Toki uses for routing.</p>
+    <h2 id="disk-layer">Does the KV cache survive a restart?</h2>
+    <p>No. Ordinary KV stays in llama-server memory. Restarting it, switching models, or clearing or overwriting a slot loses that state. SQLite retains prompt metadata and embeddings, not the tensors needed to warm a slot.</p>
+    <p>The inference engine does not call the slot save or restore helpers. <code>--slot-save-path</code> is not required for ordinary reuse. The tree index and <code>.trkv</code> format remain in the repository but are not on the live routing path.</p>
+    <h2 id="architectural-improvements">Slot reservations, hits, and lookup</h2>
     <ul>
-      <li><strong>ROCm + llama-server</strong> (first-class, current focus)</li>
-      <li>AMD Ryzen AI MAX+ 395 APU with UMA (<code>GGML_HIP_UMA=ON</code>)</li>
-      <li>gfx1151 (RDNA 3.5)</li>
-      <li>Up to 128 GB unified memory</li>
+      <li><strong>Reserved slots:</strong> an LRU-bounded pool retains routing ownership for frequently repeated prefixes. “Persistent” means across requests, not across restarts.</li>
+      <li><strong>Hit accounting:</strong> at least 10 matching routing tokens count as a hit; one to nine count as a soft hit. The API's <code>cache</code> block is routing metadata. Use llama-server's <code>timings.prompt_n</code> to see how many prompt tokens it evaluated.</li>
+      <li><strong>Lookup:</strong> <code>POST /cache/lookup</code> searches the separate embedding index. A similarity match does not prove a slot holds reusable KV.</li>
     </ul>
-
-    <h2>Why there is no disk layer</h2>
-    <p>Upstream <code>llama-server</code> exposes slot save/restore endpoints behind <code>--slot-save-path</code>. Earlier builds used them to persist KV state to disk and restore it later. That was removed: restored KV corrupted precision in the benchmark (88% of divergent pairs were substantive, not cosmetic).</p>
-    <p><code>LlamaServerBackend</code> still carries the endpoint helpers and <code>patches/</code> keeps a historical patch for older llama.cpp, but the engine does not call <code>cache_save</code> / <code>cache_load</code>. Starting <code>llama-server</code> with or without <code>--slot-save-path</code> changes nothing about behavior.</p>
-
-    <h2>Architectural improvements</h2>
-    <p>Beyond the basic cache, the tool ships with:</p>
-    <ol>
-      <li><strong>Persistent slot pool</strong>, the most-reused prefixes get slots held across requests instead of being recycled after every turn. The pool is LRU-bounded: when it is full, the least-recently-used slot is evicted. Ownership is an in-memory routing hint; no save/restore round-trip is made.</li>
-      <li><strong>Honest hit definition</strong> (<code>MIN_REUSE_FOR_HIT = 10</code>), a "hit" requires at least 10 tokens of prefix reuse. Below that, the lookup and routing cost exceeds the prefill saving, so it's reported as a <code>soft_hit</code> instead of inflating the hit rate.</li>
-      <li><strong>Prefix-length-weighted similarity</strong> (<code>BruteForceIndex.search</code>), among candidates within 5% cosine similarity, prefers the one with the longest token list. Dampens the "cosine finds a 1-token lookalike" pathology.</li>
-      <li><strong>Substantive divergence classification</strong>, output divergence is classified into identical / whitespace-only / restore-noise (a legacy name for KV-restore artifacts) / substantive via sentence-transformers semantic similarity. Reports the percentage of divergent pairs that are <em>real</em> (different meaning) vs cosmetic.</li>
-      <li><strong>Embedding chunking fallback</strong> (<code>LlamaServerBackend.embed</code>), long prompts are split into overlapping segments and re-averaged, with a deterministic hash-based fallback when embedding fails entirely.</li>
-    </ol>
-
-    <h2>In-memory cache (current behavior)</h2>
-    <p>Prefix reuse is <strong>in-memory only</strong>: the engine routes similar prompts to the same llama-server slot and lets the slot's KV cache serve the shared prefix (<code>cache_prompt=true</code>). This is lossless, outputs are byte-identical to a no-cache run. A restart, a slot spill or an eviction loses it. The <code>cache/tree.py</code> index and the <code>.trkv</code> sidecar remain in the codebase but are not on the request path, and disk persistence via <code>?action=save</code>/<code>?action=restore</code> was removed after the benchmark showed 88% substantive divergence from baseline outputs.</p>
+    <h2 id="in-memory-cache">What makes a request warm?</h2>
+    <p>Sharing a topic is not enough. Templates, tools, and any changed token can change the matching prefix. Two harnesses that send different prompts usually start cold. An identical warm request can still evaluate a few tokens at the generation boundary. Reuse leaves model weights unchanged; it does not guarantee identical output across runs or sampling settings.</p>
+    <h3 id="memt">MemT native memory is separate</h3>
+    <p>MemT is optional model memory for checkpoints with MemT weights. These checkpoints need a compatible fork, not stock llama.cpp. Clients explicitly name and update a memory state through the <a href="/docs/api#memt-api">MemT API</a>. Those states can be saved or restored with the compatible backend. That does not persist ordinary KV prefixes.</p>
+    <p>Source: <a href="https://github.com/lhadzic377-netizen/TokiRecur/blob/main/src/tokirecur/core/recycling.py">slot routing and hit accounting</a> and <a href="https://github.com/lhadzic377-netizen/TokiRecur#memt-native-memory">MemT build and conversion notes</a>.</p>
 
     <p class="callout">Next: <a href="/docs/api">API reference</a>, endpoints and auth.</p>
+    <nav class="doc-next" aria-label="Related documentation">
+      <p>Keep reading</p>
+      <ul>
+        <li><a href="/docs/api">API reference</a></li>
+        <li><a href="/docs/benchmark">KV cache benchmarks</a></li>
+      </ul>
+    </nav>
+    </div>
   </main>
 </div>
 

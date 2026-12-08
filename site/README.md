@@ -10,13 +10,14 @@ tracking: `dist/site/` is exactly what gets served, and it is rebuilt from
 site/                  source
   index.html           landing page
   404.html             not-found page (served with a 404 status)
-  style.css            design system + landing page
+  style.css            shared site styles
+  theme.css            shared homepage and docs palette, spacing, and surface tokens
+  landing.css          homepage layout and prefix comparison
   fonts.css            self-hosted Geist / Geist Mono
   head.js              runs before paint: adds .js-ready, sets the no-JS fallback
-  app.js               nav, tabs, copy buttons, scroll reveals, count-ups
-  mechanism.js         the prefix matcher: the product's mechanism, animated
-  motion.js            the small motions: pointer light, hero drift
-  tui.js               the launcher simulation (keyboard driven)
+  app.js               nav, benchmark tabs, copy buttons
+  components.js        quick-start OS tabs
+  tui.js               optional launcher simulation (keyboard driven)
   docs/                documentation pages
   img/                 screenshots and marks
   fonts/               Geist woff2 subsets + the OFL license
@@ -57,6 +58,8 @@ The build:
 - fingerprints every asset and rewrites the references (`/style.css?v=…`);
 - rewrites the canonical URL, `og:url` and the share image for the domain
   being deployed to (`--site-url`, default `https://tokirecur.com`);
+- emits hostname-aware `WebSite` data on the homepage; docs breadcrumbs
+  and section links are part of the HTML and work without JavaScript;
 - fails when an internal link or asset reference does not resolve;
 - writes `sitemap.xml` and `robots.txt`.
 
@@ -100,9 +103,10 @@ unit into a temporary directory, then prints what a real run would do.
 
 ## Design
 
-The page was redrawn twenty times before it shipped. The candidates, the
-screenshots and the reasoning are in `site/designs/README.md`; the winning
-direction is `ink-quiet`, and it is what `style.css` implements.
+The homepage uses charcoal, Toki yellow, Geist, and monospace for commands
+and measurements. The small prefix comparison runs once and stays still
+under `prefers-reduced-motion`. The launcher screenshot and demo live in the
+same section. Earlier design experiments are in `site/designs/README.md`.
 
 ```bash
 python3 scripts/design-explorer.py     # assemble dist/designs/<slug>/

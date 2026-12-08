@@ -3,146 +3,159 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Command reference: Toki Recur Docs</title>
-<meta name="description" content="The toki commands: stack lifecycle, benchmark, cache management, diagnostics, and the API daemon.">
-<meta property="og:title" content="Command reference: Toki Recur Docs">
-<meta property="og:description" content="The toki commands: stack lifecycle, benchmark, cache management, diagnostics, and the API daemon.">
+<title>Toki Recur CLI Command Reference</title>
+<meta name="description" content="Find toki commands for model management, local chat, benchmarking, cache inspection, diagnostics, and the OpenAI-compatible daemon.">
+<meta property="og:title" content="Toki Recur CLI Command Reference">
+<meta property="og:description" content="Find toki commands for model management, local chat, benchmarking, cache inspection, diagnostics, and the OpenAI-compatible daemon.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://tokirecur.com/docs/commands.html">
 <meta property="og:site_name" content="Toki Recur">
 <meta property="og:image" content="https://tokirecur.com/img/toki-bear.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Command reference: Toki Recur Docs">
-<meta name="twitter:description" content="The toki commands: stack lifecycle, benchmark, cache management, diagnostics, and the API daemon.">
+<meta name="twitter:title" content="Toki Recur CLI Command Reference">
+<meta name="twitter:description" content="Find toki commands for model management, local chat, benchmarking, cache inspection, diagnostics, and the OpenAI-compatible daemon.">
 <meta name="twitter:image" content="https://tokirecur.com/img/toki-bear.jpg">
 <link rel="canonical" href="https://tokirecur.com/docs/commands.html">
-<meta name="theme-color" content="#08090b">
+<meta name="theme-color" content="#101110">
 <link rel="icon" href="/favicon.png" type="image/png" sizes="any">
+<link rel="preload" href="/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/fonts.css">
+<link rel="stylesheet" href="/theme.css">
 <link rel="stylesheet" href="/docs/docs.css">
-<noscript><style>.reveal { opacity: 1 !important; transform: none !important; }</style></noscript>
-<script src="/head.js"></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar">
   <nav aria-label="Main navigation">
-    <a class="brand" href="/" aria-label="Toki Recur home"><img class="logo" src="/img/logo.webp" alt="" width="36" height="36"> Toki Recur</a>
+    <a class="brand" href="/" aria-label="Toki Recur home"><img class="logo" src="/img/logo.webp" alt="" width="28" height="28"><span>toki <span class="wordmark-accent">recur</span></span></a>
     <div class="links">
-      <a href="/">Home</a>
-      <a href="/docs/" class="active" aria-current="page">Docs</a>
-      <a href="https://github.com/lhadzic377-netizen/TokiRecur" target="_blank" rel="noopener">GitHub</a>
+      <a href="/docs/">Docs</a>
+      <a class="github" href="https://github.com/lhadzic377-netizen/TokiRecur">GitHub</a>
     </div>
   </nav>
 </header>
 
 <div class="layout">
-  <aside class="sidebar" aria-label="Documentation">
-    <div class="doc-title">Documentation</div>
-    <a href="/docs/">Overview</a>
-    <a href="/docs/install">Install</a>
-    <a href="/docs/quickstart">Quick start</a>
-    <a href="/docs/commands" class="active" aria-current="page">Command reference</a>
-    <a href="/docs/interfaces">Launcher &amp; shells</a>
-    <a href="/docs/architecture">Architecture</a>
-    <a href="/docs/api">API reference</a>
-    <a href="/docs/benchmark">Benchmark</a>
-    <a href="/docs/deploy">Production deploy</a>
-    <a href="/docs/development">Development</a>
-  </aside>
+  <nav class="sidebar" aria-label="Documentation">
+    <button class="docs-menu" type="button" aria-controls="docs-links" hidden>Browse docs<span aria-hidden="true"></span></button>
+    <div class="sidebar-links" id="docs-links">
+      <p class="sidebar-label">Get started</p>
+      <a href="/docs/">Overview</a>
+      <a href="/docs/install">Install</a>
+      <a href="/docs/quickstart">Quick start</a>
+      <p class="sidebar-label">Reference</p>
+      <a href="/docs/commands" aria-current="page">Command reference</a>
+      <a href="/docs/interfaces">Launcher &amp; shells</a>
+      <a href="/docs/architecture">Architecture</a>
+      <a href="/docs/api">API reference</a>
+      <p class="sidebar-label">Project</p>
+      <a href="/docs/benchmark">Benchmark</a>
+      <a href="/docs/deploy">Production deploy</a>
+      <a href="/docs/development">Development</a>
+    </div>
+  </nav>
 
   <main class="doc" id="main" tabindex="-1">
-    <h1 class="reveal">Command reference</h1>
+    <div class="doc-intro">
+    <nav class="breadcrumbs" aria-label="Breadcrumb">
+      <ol itemscope itemtype="https://schema.org/BreadcrumbList">
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><a itemprop="item" href="/"><span itemprop="name">Home</span></a><meta itemprop="position" content="1"></li>
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><a itemprop="item" href="/docs/"><span itemprop="name">Docs</span></a><meta itemprop="position" content="2"></li>
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><span itemprop="name" aria-current="page">Command reference</span><meta itemprop="position" content="3"></li>
+      </ol>
+    </nav>
+    <h1>Command reference</h1>
+    <p class="doc-lead">Use <code>toki</code> to open the launcher, <code>toki model</code> to manage models, and <code>toki bench</code> to compare cached and uncached runs.</p>
+    </div>
+    <nav class="doc-toc" aria-label="On this page">
+      <p>On this page</p>
+      <ol>
+        <li><a href="#shell">Shell</a></li>
+        <li><a href="#chat-interfaces">Chat interfaces</a></li>
+        <li><a href="#stack-lifecycle">Stack lifecycle</a></li>
+        <li><a href="#model-registry">Model registry and adapters</a></li>
+        <li><a href="#benchmark">Benchmark</a></li>
+        <li><a href="#cache-management">Cache management</a></li>
+        <li><a href="#diagnostics">Diagnostics and upgrades</a></li>
+        <li><a href="#appearance-recording">Appearance and recording</a></li>
+        <li><a href="#openai-api-server">Daemon API</a></li>
+      </ol>
+    </nav>
+    <div class="doc-body">
 
-    <h2>Shell</h2>
-    <pre><code>toki                  # launcher on a TTY; help + stack status otherwise
-toki interactive      # enter the interactive shell</code></pre>
-
-    <h2>Chat interfaces</h2>
-    <pre><code>toki tui                                      # full-screen TUI chat (terminal)
-toki tui --auth-token &lt;token&gt;                 # if daemon requires auth
-toki tui --daemon-url http://other:8787       # custom daemon URL
-toki diff --system "&lt;long&gt;" "&lt;user prompt&gt;"  # one-shot A/B comparison
-
-# Web UI on http://127.0.0.1:7777 (production-ready single-page chat)
-toki web                                      # foreground
-toki web --detach                             # background, log → ~/.local/state/tokirecur/web.log
-toki web --tls-cert cert.pem --tls-key key.pem  # HTTPS + wss
-toki web --port 8888 --daemon-url http://other:8787  # custom endpoint</code></pre>
-
-    <p>In-chat slash commands (TUI chat): <code>/mode raw|cached|compare</code> · <code>/system &lt;text&gt;</code> · <code>/clear</code> · <code>/metrics</code> · <code>/max &lt;n&gt;</code> · <code>/temp &lt;f&gt;</code> · <code>/raw &lt;msg&gt;</code> · <code>/cached &lt;msg&gt;</code> · <code>/compare &lt;msg&gt;</code> · <code>/quit</code></p>
-
-    <h2>Stack lifecycle</h2>
-    <pre><code>toki up                        # foreground (Ctrl+C stops)
-toki up --detach               # background, returns PIDs
-toki up --skip-llama           # only start the daemon
-toki up --model /path/to/other.gguf --ctx-size 16384  # custom args
-toki down                      # stop everything
-toki down -y                   # skip confirmation
-toki status                    # show stack state</code></pre>
-
-    <h2>Model registry</h2>
-    <pre><code>toki model list                                 # registry + port + status
-toki model status                               # per-model stack state
-toki model use &lt;name&gt;                          # boot, wire clients at it
-toki model use &lt;name&gt; --keep-others            # don't stop the other big stacks
-toki model stop &lt;name&gt;                         # stop llama-server + daemon
-toki model stop &lt;name&gt; --force                # stop even unmanaged stacks on the ports
-toki model pull &lt;hf-repo&gt; --use                # download, register, and start
-toki model pull &lt;hf-repo&gt; --file name.gguf    # pick a specific GGUF (or split)
-toki model pull &lt;hf-repo&gt; --name my9b --ctx 16384
-toki model remove &lt;name&gt;                      # drop from the registry
-toki model remove &lt;name&gt; --purge             # also delete weights + runtime state
-toki model remove &lt;name&gt; --force              # allow removing the active model
-toki model repair                               # backfill binary/env on legacy entries</code></pre>
-
-    <p class="note"><code>toki model pull</code> detects multi-file GGUF splits (the upstream llama.cpp convention <code>-NNNN-of-NNNN.gguf</code>) and downloads every sibling part automatically, so choosing the recommended Q4_K_M variant no longer leaves llama-server unable to find the other shards. The model's registry entry always points at the first part (the entry point llama-server loads); the rest land beside it. <code>toki model remove</code> defaults to keeping weights and state on disk so you can re-add the same name with <code>toki model pull</code> without re-downloading; pass <code>--purge</code> to free the disk.</p>
-
-    <h2>Benchmark (the headline tool)</h2>
-    <pre><code>toki bench   # interactive: pick a model from the registry + a workload from a menu
-
-# Or fully scripted (registry name or path):
-toki bench --model 9b --workload agent_long_context \
-           --max-tokens 64 --output-json report.json
-
-# Self-contained: spin up llama-server + bench together (auto-stop)
-toki bench --model ~/Downloads/Qwen3.5-9B-Q4_K_M.gguf \
-           --self-contained --ctx-size 8192 --n-gpu-layers 99</code></pre>
-
-    <p>Available workloads:</p>
-    <table tabindex="0">
-      <thead><tr><th>Workload</th><th>Expected hit rate</th><th>Best for</th></tr></thead>
-      <tbody>
-        <tr><td><code>agent_long_context</code></td><td>~90%</td><td>Agent systems with long fixed prompts</td></tr>
-        <tr><td><code>agent_25 / 50 / 100</code></td><td>~99%</td><td>Same pattern, 25 / 50 / 100 prompts</td></tr>
-        <tr><td><code>rag_chunks</code></td><td>~90%</td><td>RAG with shared document prefixes</td></tr>
-        <tr><td><code>mixed</code></td><td>~50%</td><td>Mixed chat traffic</td></tr>
-        <tr><td><code>no_overlap</code></td><td>0%</td><td>Baseline / worst-case validation</td></tr>
-        <tr><td><code>realistic_mixed</code></td><td>~95%</td><td>201 prompts across 5 real-world categories</td></tr>
-        <tr><td><code>stress_adversarial</code></td><td>varies</td><td>301 prompts with adversarial patterns</td></tr>
-      </tbody>
-    </table>
-
-    <h2>Cache management</h2>
-    <pre><code>toki stats                    # hit rate, bytes, entries
-toki evict --target-mb 4096   # LRU evict the index to fit a budget</code></pre>
-    <p class="note">There is no disk KV cache to save or restore. The KV state lives in llama-server's slots and is lost when the stack stops (<code>toki down</code>) or the slot is reused; the index on disk holds prompt metadata and embeddings, not KV tensors.</p>
-
-    <h2>Diagnostics</h2>
-    <pre><code>toki doctor                          # llama-server, backend, GPU
-# Inside `toki interactive`:
-compare report.json report2.json      # diff two bench reports</code></pre>
-
-    <h2>OpenAI-compatible API server</h2>
-    <p>Running under <code>toki up</code> (default 127.0.0.1:8787):</p>
-    <pre><code>POST http://127.0.0.1:8787/v1/completions
-POST http://127.0.0.1:8787/v1/chat/completions
-POST http://127.0.0.1:8787/cache/lookup
-DELETE http://127.0.0.1:8787/cache/{id}
-GET  http://127.0.0.1:8787/cache/stats
-GET  http://127.0.0.1:8787/healthz</code></pre>
+    <h2 id="shell">Shell</h2>
+    <pre tabindex="0"><code>toki                  # launcher on a TTY; help and status otherwise
+toki interactive      # command shell
+toki --help           # full command list</code></pre>
+    <h2 id="chat-interfaces">Chat interfaces</h2>
+    <pre tabindex="0"><code>toki tui
+toki tui --daemon-url http://127.0.0.1:8787
+toki web             # http://127.0.0.1:7777 by default
+toki web --detach
+toki diff --system "Answer in a sentence." "What is prefix caching?"
+toki dashboard --reports ./reports</code></pre>
+    <p><code>toki web</code> and <code>toki tui</code> normally discover the active model's URLs. The dashboard reads benchmark reports and defaults to port 7778. See <a href="/docs/interfaces">interface modes and shortcuts</a>.</p>
+    <h2 id="stack-lifecycle">Stack lifecycle</h2>
+    <pre tabindex="0"><code>toki up                               # active registry model, foreground
+toki up --detach
+toki up --model /path/to/model.gguf --ctx-size 8192
+toki up --skip-llama                   # use an already-running backend
+toki status
+toki down                             # stop all managed model stacks</code></pre>
+    <p><code>toki down -y</code> skips confirmation. Use <code>toki model stop &lt;name&gt;</code> to stop one stack. Linux <code>toki service install|status|logs|uninstall</code> manages user systemd boot units for models marked <code>always_on</code>; installing those units enables user linger. This is not the packaged system daemon.</p>
+    <h2 id="model-registry">Model registry and adapters</h2>
+    <pre tabindex="0"><code>toki model list
+toki model status
+toki model install-llama
+toki model pull Qwen/Qwen3-4B-GGUF --name qwen3-4b
+toki model register /path/to/model.gguf --name local-model
+toki model use qwen3-4b
+toki model load qwen3-4b
+toki model unload qwen3-4b
+toki model adapter list --model qwen3-4b
+toki model adapter use __base__ --model qwen3-4b</code></pre>
+    <ul>
+      <li><code>pull --use</code> also activates the model. <code>--file</code> selects a GGUF, <code>--ctx</code> sets its registry context, and <code>--revision</code> selects a branch, tag, or commit. Toki resolves the revision to one commit and validates every required shard before registering the first as the entry point.</li>
+      <li>For gated repositories, obtain approval and sign in with <code>hf auth login</code>. Use <code>--endpoint</code> or <code>HF_ENDPOINT</code> for a mirror; Toki does not send your saved Hub credentials to it. If an HTTP transfer stops, retry with the same target, file, endpoint, and resolved commit to reuse partial data.</li>
+      <li><code>use</code> selects the model for supported clients and can stop competing stacks. Use <code>--keep-others</code> to preserve them or <code>--sync-only</code> to update client configs without starting or stopping stacks. <code>load</code> starts a model beside the others without switching client selection.</li>
+      <li><code>remove &lt;name&gt;</code> keeps weights and state unless you add <code>--purge</code>. It refuses to remove the active model without <code>--force</code>. <code>stop --force</code> can also stop unmanaged processes on the model's ports.</li>
+      <li><code>adapter add</code> installs a compatible LoRA or draft GGUF as a mode of its base, not a standalone model. Use <code>adapter use</code> to select a mode or <code>__base__</code> to clear it. <code>--no-restart</code> only writes the setting. A draft backend must support the adapter's tensors before it can run it.</li>
+      <li><code>model mode</code> sets supported clients to <code>raw</code> or <code>managed</code>; Codex and Antigravity require managed protocol routes. <code>model repair</code> backfills settings on older entries. <code>model build-memt</code> and <code>model convert-memt</code> are for <a href="/docs/architecture#memt">MemT</a>.</li>
+    </ul>
+    <h2 id="benchmark">Benchmark</h2>
+    <pre tabindex="0"><code>toki bench --help
+toki bench --base-url http://127.0.0.1:8088 --model qwen3-4b \
+           --workload agent_long_context --max-tokens 64 --output-json report.json</code></pre>
+    <p>Use the raw llama-server address, not the daemon URL. See <a href="/docs/benchmark">benchmark setup, workloads, and scoring</a>.</p>
+    <h2 id="cache-management">Cache management</h2>
+    <pre tabindex="0"><code>toki stats
+toki evict --target-mb 4096</code></pre>
+    <p>These operate on the local prompt index, not on resident KV tensors. See <a href="/docs/api#cache-admin">daemon cache administration</a> for the running service.</p>
+    <h2 id="diagnostics">Diagnostics and upgrades</h2>
+    <pre tabindex="0"><code>toki doctor
+toki hardware
+toki --version
+toki self-upgrade --help</code></pre>
+    <p><code>doctor</code> reports backend, GPU, and stack health. <code>hardware</code> reports system and model-fit information. <code>self-upgrade</code> uses a Git checkout and refuses a dirty tree unless forced; forcing it can discard local edits. Inside <code>toki interactive</code>, compare two reports with <code>compare report.json report2.json</code>.</p>
+    <h2 id="appearance-recording">Appearance and recording</h2>
+    <pre tabindex="0"><code>toki theme
+toki theme default
+toki tap status
+toki tap export --format sft --out training.jsonl</code></pre>
+    <p>Recording is off by default. <code>toki tap on</code> starts storing new managed turns locally, <code>off</code> stops recording, and <code>clear</code> deletes existing recordings. See <a href="/docs/interfaces#recording">what gets recorded</a>.</p>
+    <h2 id="openai-api-server">Daemon API</h2>
+    <p><code>toki serve</code> runs only the daemon and defaults to <code>127.0.0.1:8787</code> with a backend URL of <code>http://127.0.0.1:8080</code>. Pass <code>--backend-url</code> explicitly if your backend runs on another port. <code>toki public-server</code> is a separate, opt-in public tunnel; see its help and the <a href="/docs/api#auth">authentication guidance</a> before using it.</p>
+    <p>Source: <a href="https://github.com/lhadzic377-netizen/TokiRecur/blob/main/src/tokirecur/cli/__init__.py">CLI definitions</a>.</p>
 
     <p class="callout">Next: <a href="/docs/interfaces">Launcher &amp; shells</a>, the interactive UIs.</p>
+    <nav class="doc-next" aria-label="Related documentation">
+      <p>Keep reading</p>
+      <ul>
+        <li><a href="/docs/interfaces">Launcher and chat interfaces</a></li>
+        <li><a href="/docs/benchmark">KV cache benchmarks</a></li>
+      </ul>
+    </nav>
+    </div>
   </main>
 </div>
 

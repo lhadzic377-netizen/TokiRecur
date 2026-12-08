@@ -3,155 +3,153 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Install: Toki Recur Docs</title>
-<meta name="description" content="Install Toki Recur with pipx, fetch the llama-server binary, and pull a model.">
-<meta property="og:title" content="Install: Toki Recur Docs">
-<meta property="og:description" content="Install Toki Recur with pipx, fetch the llama-server binary, and pull a model.">
+<title>Install Toki Recur on Linux, macOS, or Windows</title>
+<meta name="description" content="Install Toki Recur and llama-server, choose a GPU backend, pull a GGUF model, and update an existing installation on Linux, macOS, or Windows.">
+<meta property="og:title" content="Install Toki Recur on Linux, macOS, or Windows">
+<meta property="og:description" content="Install Toki Recur and llama-server, choose a GPU backend, pull a GGUF model, and update an existing installation on Linux, macOS, or Windows.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://tokirecur.com/docs/install.html">
 <meta property="og:site_name" content="Toki Recur">
 <meta property="og:image" content="https://tokirecur.com/img/toki-bear.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Install: Toki Recur Docs">
-<meta name="twitter:description" content="Install Toki Recur with pipx, fetch the llama-server binary, and pull a model.">
+<meta name="twitter:title" content="Install Toki Recur on Linux, macOS, or Windows">
+<meta name="twitter:description" content="Install Toki Recur and llama-server, choose a GPU backend, pull a GGUF model, and update an existing installation on Linux, macOS, or Windows.">
 <meta name="twitter:image" content="https://tokirecur.com/img/toki-bear.jpg">
 <link rel="canonical" href="https://tokirecur.com/docs/install.html">
-<meta name="theme-color" content="#08090b">
+<meta name="theme-color" content="#101110">
 <link rel="icon" href="/favicon.png" type="image/png" sizes="any">
+<link rel="preload" href="/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/fonts.css">
+<link rel="stylesheet" href="/theme.css">
 <link rel="stylesheet" href="/docs/docs.css">
-<noscript><style>.reveal { opacity: 1 !important; transform: none !important; }</style></noscript>
-<script src="/head.js"></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar">
   <nav aria-label="Main navigation">
-    <a class="brand" href="/" aria-label="Toki Recur home"><img class="logo" src="/img/logo.webp" alt="" width="36" height="36"> Toki Recur</a>
+    <a class="brand" href="/" aria-label="Toki Recur home"><img class="logo" src="/img/logo.webp" alt="" width="28" height="28"><span>toki <span class="wordmark-accent">recur</span></span></a>
     <div class="links">
-      <a href="/">Home</a>
-      <a href="/docs/" class="active" aria-current="page">Docs</a>
-      <a href="https://github.com/lhadzic377-netizen/TokiRecur" target="_blank" rel="noopener">GitHub</a>
+      <a href="/docs/">Docs</a>
+      <a class="github" href="https://github.com/lhadzic377-netizen/TokiRecur">GitHub</a>
     </div>
   </nav>
 </header>
 
 <div class="layout">
-  <aside class="sidebar" aria-label="Documentation">
-    <div class="doc-title">Documentation</div>
-    <a href="/docs/">Overview</a>
-    <a href="/docs/install" class="active" aria-current="page">Install</a>
-    <a href="/docs/quickstart">Quick start</a>
-    <a href="/docs/commands">Command reference</a>
-    <a href="/docs/interfaces">Launcher &amp; shells</a>
-    <a href="/docs/architecture">Architecture</a>
-    <a href="/docs/api">API reference</a>
-    <a href="/docs/benchmark">Benchmark</a>
-    <a href="/docs/deploy">Production deploy</a>
-    <a href="/docs/development">Development</a>
-  </aside>
+  <nav class="sidebar" aria-label="Documentation">
+    <button class="docs-menu" type="button" aria-controls="docs-links" hidden>Browse docs<span aria-hidden="true"></span></button>
+    <div class="sidebar-links" id="docs-links">
+      <p class="sidebar-label">Get started</p>
+      <a href="/docs/">Overview</a>
+      <a href="/docs/install" aria-current="page">Install</a>
+      <a href="/docs/quickstart">Quick start</a>
+      <p class="sidebar-label">Reference</p>
+      <a href="/docs/commands">Command reference</a>
+      <a href="/docs/interfaces">Launcher &amp; shells</a>
+      <a href="/docs/architecture">Architecture</a>
+      <a href="/docs/api">API reference</a>
+      <p class="sidebar-label">Project</p>
+      <a href="/docs/benchmark">Benchmark</a>
+      <a href="/docs/deploy">Production deploy</a>
+      <a href="/docs/development">Development</a>
+    </div>
+  </nav>
 
   <main class="doc" id="main" tabindex="-1">
-    <h1 class="reveal">Install</h1>
+    <div class="doc-intro">
+    <nav class="breadcrumbs" aria-label="Breadcrumb">
+      <ol itemscope itemtype="https://schema.org/BreadcrumbList">
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><a itemprop="item" href="/"><span itemprop="name">Home</span></a><meta itemprop="position" content="1"></li>
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><a itemprop="item" href="/docs/"><span itemprop="name">Docs</span></a><meta itemprop="position" content="2"></li>
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><span itemprop="name" aria-current="page">Install</span><meta itemprop="position" content="3"></li>
+      </ol>
+    </nav>
+    <h1>Install Toki Recur</h1>
 
-    <p class="reveal">Toki Recur is a Python app, install it with pipx, which isolates it in its own venv and puts <code>toki</code> on PATH. The repository is public and MIT licensed, so every command below works anonymously: no token and no account. The only ceiling is GitHub's anonymous API rate limit.</p>
+    <p class="doc-lead">Install Toki Recur and llama-server with one command. The per-user installer needs Python 3.10+ and does not download models.</p>
+    </div>
+    <nav class="doc-toc" aria-label="On this page">
+      <p>On this page</p>
+      <ol>
+        <li><a href="#one-line-installers">One-line installers</a></li>
+        <li><a href="#install-from-source">Install from a checkout</a></li>
+        <li><a href="#pipx">Direct pipx install</a></li>
+        <li><a href="#pip">Install into a venv</a></li>
+        <li><a href="#llama-server">Fetch the llama-server binary</a></li>
+        <li><a href="#platforms">Platforms</a></li>
+        <li><a href="#system-daemon">System daemon installers</a></li>
+        <li><a href="#model-registry">Model registry</a></li>
+        <li><a href="#updating">Updating</a></li>
+      </ol>
+    </nav>
+    <div class="doc-body">
 
-    <h2>Simplest: clone, then run the installer</h2>
-    <p>Clone the repo once and run the installer from the checkout.
-    Cross-platform, no token required.</p>
-    <pre><code># Linux / macOS
+    <h2 id="one-line-installers">One-line installers</h2>
+    <p>Run the command for your shell as your normal user. You do not need Git, a GitHub token, or administrator access. On Debian/Ubuntu install <code>python3</code> and <code>python3-venv</code> if needed. On macOS use Python 3.10+ from python.org or Homebrew. On Windows install <a href="https://www.python.org/downloads/windows/">Python 3.10 or newer</a> before running PowerShell.</p>
+    <h3 id="linux-macos-curl">Linux / macOS (Bash)</h3>
+    <pre tabindex="0"><code>(installer=$(mktemp) &amp;&amp; trap 'rm -f -- "$installer"' EXIT &amp;&amp; curl -fsSL https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/scripts/install-curl.sh -o "$installer" &amp;&amp; bash "$installer")</code></pre>
+    <h3 id="windows-powershell">Windows (PowerShell)</h3>
+    <pre tabindex="0"><code>&amp; ([scriptblock]::Create((Invoke-RestMethod -ErrorAction Stop 'https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/install.ps1')))</code></pre>
+    <p>Both commands install the CLI into an isolated Python environment and check that a compatible llama-server runs. They do not start a service, install Torch, download model weights, or change client settings. Use the executable path printed at the end if <code>toki</code> is not on PATH.</p>
+    <p>Before running the installer, set <code>TOKI_INSTALL_REF</code> to a Git tag or commit to pin the downloaded source. Set <code>TOKI_SKIP_LLAMA=1</code> for CLI only or <code>TOKI_EXTRAS=embeddings</code> to opt in to embeddings and Torch.</p>
+    <p>For a wheel-based offline install, see the <a href="https://github.com/lhadzic377-netizen/TokiRecur/blob/main/scripts/windows/README-WINDOWS.md">Windows ZIP instructions</a>. The offline bundle is for Windows x64 with CPython 3.12. It installs Python packages offline; provide a compatible backend separately if it is not already installed.</p>
+
+    <h2 id="install-from-source">Install from a checkout</h2>
+    <p>Use Python 3.10 or newer and Git. The repository is public; no GitHub account or token is needed.</p>
+    <pre tabindex="0"><code># Linux / macOS, as your normal user
 git clone https://github.com/lhadzic377-netizen/TokiRecur.git
 cd TokiRecur
 ./install.sh</code></pre>
-    <pre><code>:: Windows (cmd or PowerShell)
+    <pre tabindex="0"><code># Windows PowerShell
 git clone https://github.com/lhadzic377-netizen/TokiRecur.git
 cd TokiRecur
-install.bat</code></pre>
-    <p class="note">Both install the <code>toki</code> CLI with pipx (auto-installed if missing; Linux/macOS falls back to a venv). The embeddings extra
-    (sentence-transformers + torch) is included by default; skip it with
-    <code>TOKI_EXTRAS= ./install.sh</code>.</p>
+.\install.ps1</code></pre>
+    <p>These entry points use the same per-user installer. On Windows, <code>install.bat</code> delegates to PowerShell. Use <code>TOKI_BASE</code> to override the per-user CLI install location. For a CLI-only install, run <code>toki model install-llama</code> separately before starting a model.</p>
 
-    <h2>Direct pipx install</h2>
-    <pre><code>pipx install "tokirecur[embeddings] @ git+https://github.com/lhadzic377-netizen/TokiRecur.git"</code></pre>
+    <h2 id="pipx">Direct pipx install</h2>
+    <pre tabindex="0"><code>pipx install "tokirecur @ git+https://github.com/lhadzic377-netizen/TokiRecur.git"
+toki model install-llama</code></pre>
+    <p>The optional extras include <code>embeddings</code> for local semantic scoring and <code>dev</code> for tests and linting.</p>
 
-    <p class="note">One-time: <code>sudo apt install pipx</code> or <code>python3 -m pip install --user pipx</code>.</p>
+    <h2 id="pip">Install into a venv</h2>
+    <pre tabindex="0"><code>python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install "tokirecur @ git+https://github.com/lhadzic377-netizen/TokiRecur.git"
+toki model install-llama</code></pre>
+    <p>On Windows, run <code>py -m venv .venv</code> and activate with <code>.venv\Scripts\activate.bat</code> in Command Prompt. Without activation, use the CLI in the venv's <code>bin</code> or <code>Scripts</code> directory.</p>
 
-    <h2>Without pipx</h2>
-    <p>Install into your own venv instead:</p>
-    <pre><code>python3 -m venv .venv &amp;&amp; source .venv/bin/activate
-pip install "tokirecur[embeddings] @ git+https://github.com/lhadzic377-netizen/TokiRecur.git"</code></pre>
-    <p>If <code>toki</code> is not found after install, your PATH may not include the venv's bin directory, either activate the venv or use the full path (<code>./.venv/bin/toki</code>). On systems where <code>pip install -e</code> writes a shim to <code>~/.local/bin</code> that points at system Python, delete that shim and re-run <code>pip install -e .</code> from inside the activated venv so the shim is regenerated with the correct shebang.</p>
+    <h2 id="llama-server">Fetch the llama-server binary</h2>
+    <pre tabindex="0"><code>toki model install-llama
+toki model install-llama --backend rocm
+toki model install-llama --tag b6400
+toki model install-llama --name qwen3-4b</code></pre>
+    <p>These are alternatives: auto-select the build, request a backend, pin a release, or point an existing registry entry at the installed binary. Release assets depend on OS, architecture, and tag. <code>toki doctor</code> reports the available GPU, detected build, and stack health.</p>
 
-    <h2>curl / irm one-liner installers</h2>
-    <p>The installers below are <code>scripts/install-curl.sh</code> and <code>scripts/install-irm.ps1</code>. They install tokirecur with pipx from the public repository. No token is needed; if you set <code>TOKI_REPO_TOKEN</code> (or <code>GITHUB_TOKEN</code>) it is used instead, which only raises the GitHub API rate limit.</p>
+    <h2 id="platforms">Platforms and backends</h2>
+    <ul>
+      <li><strong>Linux:</strong> Automatic selection prefers CUDA for NVIDIA and ROCm for AMD with a HIP runtime, with Vulkan or CPU alternatives. SYCL and OpenVINO can be requested where the release ships them. ROCm is not available as an official Linux ARM64 asset.</li>
+      <li><strong>Windows:</strong> Automatic selection uses CUDA for supported NVIDIA GPUs, SYCL for discrete Intel Arc where available, and Vulkan for AMD. ROCm and OpenVINO are explicit options for supported x86-64 builds. Windows ARM64 assets are more limited. See the <a href="https://github.com/lhadzic377-netizen/TokiRecur/blob/main/scripts/windows/README-WINDOWS.md">Windows runtime requirements</a>.</li>
+      <li><strong>macOS:</strong> The llama.cpp installer uses the universal Metal build, which can also run on CPU. On compatible Apple Silicon, <code>--backend mlx --name &lt;model&gt;</code> is a separate serving path for MLX model directories, not GGUFs. It lacks the llama-server tokenization endpoint required for Toki's KV reuse.</li>
+    </ul>
+    <p>Check the runtime and device with <code>toki doctor</code>; a matching package name alone does not mean the GPU is usable. See <code>toki model install-llama --help</code> for the current choices.</p>
 
-    <h3>Linux / macOS (curl)</h3>
-    <pre><code>curl -sf "https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/scripts/install-curl.sh" \
-  -o /tmp/toki-install.sh
-bash /tmp/toki-install.sh</code></pre>
+    <h2 id="system-daemon">System daemon installers</h2>
+    <p>On Linux or macOS, root execution of <code>./install.sh</code> is a different mode. It sets up a dedicated user, a venv under <code>/opt/toki-recur</code>, a backend binary, and the systemd or launchd daemon. It does not start a model. Windows <code>install.ps1</code> installs the stack but does not register a Windows service. See <a href="/docs/deploy">production deployment</a> before running any system installer.</p>
 
-    <h3>Windows (irm / PowerShell)</h3>
-    <pre><code>$installer = irm -Uri "https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/scripts/install-irm.ps1" -ErrorAction Stop
-$installer | Out-File -Encoding utf8 "$env:TEMP\toki-install.ps1"
-pwsh -File "$env:TEMP\toki-install.ps1"</code></pre>
+    <h2 id="model-registry">Model registry</h2>
+    <p>Model entries live in <code>~/.config/tokirecur/models.yaml</code> by default. An entry may name its own llama-server <code>binary</code>. Use <code>TOKI_MODEL_REGISTRY</code> to override the registry and <code>TOKI_STATE_DIR</code> to override runtime state.</p>
+    <h2 id="updating">Updating</h2>
+    <p>Repeat the <a href="#one-line-installers">one-line command</a>, or update your checkout and rerun its installer. The installer verifies a new CLI before switching the launcher. Reinstalling leaves the existing backend, model registry, weights, and running sessions alone. If the update fails, check the error; the previous CLI still works. Run <code>toki --version</code> from a new terminal, or use the full path printed by the installer. Upgrade the backend separately with <code>toki model install-llama</code> when needed.</p>
 
-    <p class="note"><code>curl -sf</code> (exit code 22 on HTTP errors) and <code>irm ... -ErrorAction Stop</code> fail fast instead of silently downloading an error page. Both installers use <code>TOKI_REPO_TOKEN</code> (or <code>GITHUB_TOKEN</code>) when it is set and fall back to the anonymous public URL when it is not.</p>
-
-    <table tabindex="0">
-      <thead><tr><th>Do</th><th>Don't</th></tr></thead>
-      <tbody>
-        <tr><td>Install anonymously; the repository is public</td><td>Ask people for a token they do not need</td></tr>
-        <tr><td>Pass a token via environment variables when you use one</td><td>Hardcode PATs in scripts or workflow files</td></tr>
-        <tr><td>Scope tokens to minimum permissions (Contents: read for installs)</td><td>Use full-scope or admin tokens for simple installs</td></tr>
-        <tr><td>Fail fast: <code>curl -sf</code> / <code>-ErrorAction Stop</code></td><td>Ignore HTTP status codes silently</td></tr>
-        <tr><td>Rotate PATs regularly</td><td>Reuse the same PAT across multiple repos/services</td></tr>
-      </tbody>
-    </table>
-
-    <h2>Fetch the llama-server binary</h2>
-    <p>One command installs the matching official build, it auto-detects the best backend for your machine. Pass <code>--backend</code> to override.</p>
-    <pre><code>toki model install-llama                 # auto-detect backend, latest release
-toki model install-llama --backend rocm  # force a backend (rocm|cuda|sycl|openvino|vulkan|metal|mlx|cpu)
-toki model install-llama --backend rocm --gfx 11.5.1  # set HSA_OVERRIDE_GFX_VERSION
-toki model install-llama --tag b6400     # pin a release tag
-toki model install-llama --name 35b      # ...and point a registry model at it</code></pre>
-
-    <h2>Platforms</h2>
-    <p>Toki Recur is pure Python over the llama-server HTTP API, it runs on <strong>any x86_64 or aarch64 device</strong> running Linux, macOS or Windows, with whatever GPU backend your llama-server build has. The only per-platform piece is the llama-server binary itself:</p>
-    <table tabindex="0">
-      <thead><tr><th>Platform</th><th>Architecture</th><th>llama-server builds</th></tr></thead>
-      <tbody>
-        <tr><td>Linux</td><td>x86_64</td><td>CUDA (auto NVIDIA), ROCm (auto AMD/HIP), SYCL (explicit Intel Arc), OpenVINO (explicit Intel), Vulkan, CPU</td></tr>
-        <tr><td>Linux</td><td>aarch64</td><td>CUDA (auto NVIDIA), Vulkan, CPU</td></tr>
-        <tr><td>macOS</td><td>x86_64, arm64</td><td>Metal (also runs CPU-only)</td></tr>
-        <tr><td>Windows</td><td>x86_64</td><td>CUDA (auto NVIDIA), SYCL (auto Intel Arc), Vulkan (auto AMD), ROCm/HIP (explicit AMD), OpenVINO (explicit Intel), CPU</td></tr>
-        <tr><td>Windows</td><td>aarch64</td><td>CUDA (auto NVIDIA), Vulkan, CPU</td></tr>
-      </tbody>
-    </table>
-    <p>The GPU backends are provided by the llama-server binary itself, Toki Recur talks to it over HTTP and is backend-agnostic. GPU installs verify the vendor runtime, and CUDA, ROCm, SYCL, Vulkan and OpenVINO builds also run <code>llama-server --list-devices</code> and print the device line. If no device enumerates, the install warns loudly instead of reporting a silent success: CUDA checks its paired <code>cudart</code>/<code>cublas</code> archive and <code>CUDA0</code>; ROCm checks <code>libamdhip64.so</code> / <code>amdhip64*.dll</code> and <code>ROCm0</code>; SYCL checks the oneAPI runtime, oneMKL and Level Zero on Linux and bundled <code>sycl*.dll</code> on Windows; OpenVINO checks the core runtime and the Intel GPU plugin; Vulkan checks the driver loader. Linux SYCL archives are not self-contained, so oneAPI is a real prerequisite there. CUDA 13.x needs driver 580.65+; the Linux 12.8 build needs 570.26+ (Windows 12.4 needs 551.61+). macOS ships one universal Metal build (there is no separate CPU asset); CPU-only mode is <code>-ngl 0</code> / <code>--device none</code>, and a Mac or VM without Metal runs that build on CPU with an explicit warning.</p>
-    <p>macOS has one more, optional backend: <code>toki model install-llama --backend mlx --name &lt;model&gt;</code> pip-installs Apple's <code>mlx-lm</code> server and points that registry model at <code>mlx_lm.server</code>. It serves mlx-community model directories rather than GGUF files. It is a serving backend only: the daemon verifies a prefix with llama-server's <code>/tokenize</code> endpoint, which <code>mlx_lm.server</code> does not serve (it answers 404), so a model on MLX gets no KV reuse.</p>
-
-    <h2>System daemon installers</h2>
-    <p>Optional, run as a system daemon (dedicated user + service manager unit + log rotation, auto-start at boot). <code>install.sh</code> bootstraps the full stack (own venv at <code>/opt/toki-recur</code>, package + llama-server + service unit) and works standalone without the pipx install above. <code>install.ps1</code> installs the stack on Windows but leaves the service to you (NSSM or a scheduled task):</p>
-    <pre><code># Linux  -> systemd + logrotate   (macOS -> launchd LaunchDaemon)
-sudo ./install.sh
-
-# Windows (PowerShell): install.ps1; then `toki serve` yourself or wrap
-# it in NSSM / a scheduled task.</code></pre>
-
-    <h2>Model registry</h2>
-    <p>Or point <code>binary:</code> at any llama-server on PATH in the registry (<code>~/.config/tokirecur/models.yaml</code>). Override locations per-machine with <code>TOKI_MODEL_REGISTRY</code> (config) and <code>TOKI_STATE_DIR</code> (logs/pid/bin). On Windows the systemd service commands are unavailable (reported cleanly); the RAM guard uses <code>GlobalMemoryStatusEx</code>, and on macOS the UMA/RAM guard uses <code>sysctl hw.memsize</code>.</p>
-
-    <h2>Updating</h2>
-    <p>Run this from the checkout you cloned. The installer replaces the CLI in place and leaves models, weights and config alone.</p>
-    <pre><code># macOS / Linux
-git pull &amp;&amp; ./install.sh
-
-# Windows (cmd, or PowerShell 7+)
-git pull &amp;&amp; install.bat</code></pre>
-    <p>No checkout any more? Clone it again and run the installer: the existing model registry and downloaded weights are reused.</p>
-
-    <p class="callout">Next: <a href="/docs/quickstart">Quick start</a>, six commands to your first cached chat.</p>
+    <p class="callout">Next: <a href="/docs/quickstart">Quick start</a>.</p>
+    <nav class="doc-next" aria-label="Related documentation">
+      <p>Keep reading</p>
+      <ul>
+        <li><a href="/docs/quickstart">Quick start</a></li>
+        <li><a href="/docs/commands">Command reference</a></li>
+      </ul>
+    </nav>
+    </div>
   </main>
 </div>
 

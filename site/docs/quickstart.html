@@ -3,115 +3,122 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Quick start: Toki Recur Docs</title>
-<meta name="description" content="Six commands to your first KV-cached chat with Toki Recur, plus small-RAM notes and opencode wiring.">
-<meta property="og:title" content="Quick start: Toki Recur Docs">
-<meta property="og:description" content="Six commands to your first KV-cached chat with Toki Recur, plus small-RAM notes and opencode wiring.">
+<title>Toki Recur Quick Start: Run Your First Cached Chat</title>
+<meta name="description" content="Install Toki Recur, download a GGUF model, start a cached local chat, and connect OpenCode to the local API.">
+<meta property="og:title" content="Toki Recur Quick Start: Run Your First Cached Chat">
+<meta property="og:description" content="Install Toki Recur, download a GGUF model, start a cached local chat, and connect OpenCode to the local API.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://tokirecur.com/docs/quickstart.html">
 <meta property="og:site_name" content="Toki Recur">
 <meta property="og:image" content="https://tokirecur.com/img/toki-bear.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Quick start: Toki Recur Docs">
-<meta name="twitter:description" content="Six commands to your first KV-cached chat with Toki Recur, plus small-RAM notes and opencode wiring.">
+<meta name="twitter:title" content="Toki Recur Quick Start: Run Your First Cached Chat">
+<meta name="twitter:description" content="Install Toki Recur, download a GGUF model, start a cached local chat, and connect OpenCode to the local API.">
 <meta name="twitter:image" content="https://tokirecur.com/img/toki-bear.jpg">
 <link rel="canonical" href="https://tokirecur.com/docs/quickstart.html">
-<meta name="theme-color" content="#08090b">
+<meta name="theme-color" content="#101110">
 <link rel="icon" href="/favicon.png" type="image/png" sizes="any">
+<link rel="preload" href="/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/fonts.css">
+<link rel="stylesheet" href="/theme.css">
 <link rel="stylesheet" href="/docs/docs.css">
-<noscript><style>.reveal { opacity: 1 !important; transform: none !important; }</style></noscript>
-<script src="/head.js"></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar">
   <nav aria-label="Main navigation">
-    <a class="brand" href="/" aria-label="Toki Recur home"><img class="logo" src="/img/logo.webp" alt="" width="36" height="36"> Toki Recur</a>
+    <a class="brand" href="/" aria-label="Toki Recur home"><img class="logo" src="/img/logo.webp" alt="" width="28" height="28"><span>toki <span class="wordmark-accent">recur</span></span></a>
     <div class="links">
-      <a href="/">Home</a>
-      <a href="/docs/" class="active" aria-current="page">Docs</a>
-      <a href="https://github.com/lhadzic377-netizen/TokiRecur" target="_blank" rel="noopener">GitHub</a>
+      <a href="/docs/">Docs</a>
+      <a class="github" href="https://github.com/lhadzic377-netizen/TokiRecur">GitHub</a>
     </div>
   </nav>
 </header>
 
 <div class="layout">
-  <aside class="sidebar" aria-label="Documentation">
-    <div class="doc-title">Documentation</div>
-    <a href="/docs/">Overview</a>
-    <a href="/docs/install">Install</a>
-    <a href="/docs/quickstart" class="active" aria-current="page">Quick start</a>
-    <a href="/docs/commands">Command reference</a>
-    <a href="/docs/interfaces">Launcher &amp; shells</a>
-    <a href="/docs/architecture">Architecture</a>
-    <a href="/docs/api">API reference</a>
-    <a href="/docs/benchmark">Benchmark</a>
-    <a href="/docs/deploy">Production deploy</a>
-    <a href="/docs/development">Development</a>
-  </aside>
+  <nav class="sidebar" aria-label="Documentation">
+    <button class="docs-menu" type="button" aria-controls="docs-links" hidden>Browse docs<span aria-hidden="true"></span></button>
+    <div class="sidebar-links" id="docs-links">
+      <p class="sidebar-label">Get started</p>
+      <a href="/docs/">Overview</a>
+      <a href="/docs/install">Install</a>
+      <a href="/docs/quickstart" aria-current="page">Quick start</a>
+      <p class="sidebar-label">Reference</p>
+      <a href="/docs/commands">Command reference</a>
+      <a href="/docs/interfaces">Launcher &amp; shells</a>
+      <a href="/docs/architecture">Architecture</a>
+      <a href="/docs/api">API reference</a>
+      <p class="sidebar-label">Project</p>
+      <a href="/docs/benchmark">Benchmark</a>
+      <a href="/docs/deploy">Production deploy</a>
+      <a href="/docs/development">Development</a>
+    </div>
+  </nav>
 
   <main class="doc" id="main" tabindex="-1">
-    <h1 class="reveal">Quick start</h1>
+    <div class="doc-intro">
+    <nav class="breadcrumbs" aria-label="Breadcrumb">
+      <ol itemscope itemtype="https://schema.org/BreadcrumbList">
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><a itemprop="item" href="/"><span itemprop="name">Home</span></a><meta itemprop="position" content="1"></li>
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><a itemprop="item" href="/docs/"><span itemprop="name">Docs</span></a><meta itemprop="position" content="2"></li>
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><span itemprop="name" aria-current="page">Quick start</span><meta itemprop="position" content="3"></li>
+      </ol>
+    </nav>
+    <h1>Quick start</h1>
 
-    <p class="reveal">Nothing is preinstalled, you pull exactly what you want. Clone, install, first chat:</p>
+    <p class="doc-lead">Install Toki Recur, pull and activate a GGUF model, and run <code>toki</code> to open the launcher.</p>
+    </div>
+    <nav class="doc-toc" aria-label="On this page">
+      <p>On this page</p>
+      <ol>
+        <li><a href="#small-ram">Small-RAM machines</a></li>
+        <li><a href="#opencode">Connect OpenCode to the local API</a></li>
+      </ol>
+    </nav>
+    <div class="doc-body">
 
-    <pre class="reveal"><code># 1. Clone and run the installer. Cross-platform, no token needed.
-#    macOS/Linux: ./install.sh (yellow progress bar). Windows: install.bat
-#    The installer also fetches the llama-server binary for your machine.
-git clone https://github.com/lhadzic377-netizen/TokiRecur.git
-cd TokiRecur
-./install.sh            # or: install.bat
+    <p>Run the <a href="/docs/install#one-line-installers">one-line installer</a> for Bash or PowerShell as your normal user. It installs the CLI and checks that llama-server runs. If you chose CLI only, run <code>toki model install-llama</code> before activating a model. Use the installer’s printed executable path if <code>toki</code> is not on PATH.</p>
+    <pre tabindex="0"><code>toki model pull Qwen/Qwen3-0.6B-GGUF --name qwen3-small --use
+toki tui</code></pre>
+    <p><code>pull</code> downloads and registers the model. With several GGUFs, it offers a chooser in a terminal; otherwise it selects the recommended file unless you give <code>--file</code>. <code>use</code> starts the model's llama-server and daemon on registry-assigned ports, can stop competing stacks, and updates supported client configurations. <code>pull --use</code> combines both steps. Run <code>toki model status</code> to find the ports and <code>toki tui</code> to open chat directly.</p>
+    <p>Run bare <code>toki</code> for the launcher. For a repeatable model download, add <code>--revision TAG_OR_COMMIT</code>. If a transfer is interrupted, retry with the same model name, file, endpoint, and resolved commit.</p>
+    <p>For an unregistered GGUF on disk, use <code>toki up --model &lt;path&gt;</code>. For an already-running backend, use <code>toki serve --backend-url &lt;url&gt;</code>. <code>serve</code> starts only the API daemon, on <code>127.0.0.1:8787</code> by default. For other install paths, see the <a href="/docs/install">install guide</a>.</p>
 
-# 2. Pull a model: pick a GGUF from the numbered list (no name needed,
-#    the repo is registered as a lowercase slug). --use activates it:
-#    boots llama-server + the toki daemon and wires opencode/openclaw/
-#    hermes at it.
-toki model pull bartowski/Kwaipilot_KAT-Coder-V2.5-Dev-GGUF --use
+    <h2 id="small-ram">Small-RAM machines</h2>
+    <p>Start with a smaller quantized model. Toki's fit planner can reduce context to fit the weights and KV cache. The actual per-slot context can be smaller than the original request, especially with several parallel slots. Check <code>toki doctor</code> and <code>GET /v1/models</code> before setting a client limit. If the stack does not fit, try a smaller model, lower <code>ctx_size</code>, or fewer parallel slots; the context planner will not fit a model's weights into memory they exceed.</p>
 
-# 3. Open the launcher (chat, web UI, model switching)
-toki</code></pre>
-
-    <p>Prefer a direct install without the clone? <code>pipx install "tokirecur[embeddings] @ git+https://github.com/lhadzic377-netizen/TokiRecur.git"</code> works too, see the <a href="/docs/install">install docs</a>.</p>
-
-    <p>No models are installed or started at install time, <code>toki model use &lt;name&gt;</code> is the explicit, documented way to bring one up (it starts llama-server + the toki daemon, stops competing big-model stacks, and wires opencode/openclaw/hermes at it). <code>toki up --model &lt;path&gt;</code> is the single-model equivalent for a raw GGUF without a registry entry. <code>toki serve</code> is <strong>only</strong> the API daemon (default 127.0.0.1:8787) that proxies to an already-running llama-server; it warns loudly if the backend isn't reachable instead of failing silently.</p>
-
-    <h2>Small-RAM machines</h2>
-    <p>On machines with limited RAM (8–16 GB), <code>toki model use</code> automatically reduces the requested context so the KV cache fits in memory alongside the model weights. It reads the GGUF header to compute KV usage per token, and the running server's real slot size after boot. The effective context, the smaller of your configured <code>ctx_size</code> and what the machine can actually hold, is written to the model's state dir and becomes the single source of truth: the OpenAI-compatible API advertises exactly that context, clamps <code>max_tokens</code> to it, and refuses to over-allocate when llama-server could not honor the requested context (which previously surfaced as confusing <code>400 not enough tokens</code> errors). Failed startups no longer hang, llama-server's log tail is surfaced and the launcher returns an error. If the server still can't start, pick a smaller/quantized model or lower the model's <code>ctx_size</code> in the registry; the context floor is 512 tokens.</p>
-
-    <h2>Use as an opencode backend</h2>
-    <p>The daemon's <code>/v1/chat/completions</code> is OpenAI-compatible <em>and</em> tool-calling capable, so opencode can run entirely on the local KV-recycled model. Each turn reuses whatever prefix it shares with the previous one (system prompt, tools, earlier messages) through llama-server's KV cache; a changed prefix recomputes from that point. No cloud, no <code>num_ctx</code> fiddling, and cache hits show up in the daemon's metrics.</p>
-
-    <pre><code>// ~/.config/opencode/opencode.json
-{
+    <h2 id="opencode">Connect OpenCode to the local API</h2>
+    <p><code>toki model use</code> writes OpenCode settings when applicable. For manual configuration, adapt this example to the model ID and per-slot context advertised by <code>GET /v1/models</code>. Replace the example port with your model's daemon port and the example key with the daemon's token.</p>
+    <pre tabindex="0"><code>{
   "provider": {
     "tokirecur": {
-      "name": "Toki Recur (KV-cache, local)",
+      "name": "Toki Recur (local)",
       "npm": "@ai-sdk/openai-compatible",
       "options": {
         "baseURL": "http://127.0.0.1:8787/v1",
-        "apiKey": "<token>"
+        "apiKey": "REPLACE_WITH_DAEMON_TOKEN"
       },
       "models": {
-        "qwen3.5-9b": {
-          "name": "Qwen3.5 9B (Toki Recur)",
-          "contextWindow": 24000,
-          "limit": { "context": 24000, "output": 8192 }
+        "qwen3-4b": {
+          "name": "Qwen3 4B",
+          "limit": {"context": 4096, "output": 512}
         }
       }
     }
   },
-  "small_model": "tokirecur/qwen3.5-9b" // keep title-gen local too
+  "small_model": "tokirecur/qwen3-4b"
 }</code></pre>
-
-    <ul>
-      <li>Set <code>apiKey</code> to the token the daemon runs with (<code>cat ~/.config/tokirecur/auth</code>). With no <code>TOKI_AUTH_TOKEN</code> set, the daemon accepts any value.</li>
-      <li>The model id is a label; the actual weights are whatever llama-server has loaded. <code>contextWindow</code> should stay under <code>TOKI_MAX_CONTEXT_TOKENS</code>.</li>
-      <li>Tool calls stream through verbatim (<code>delta.tool_calls</code>), finish with <code>finish_reason: "tool_calls"</code>, and <code>role: "tool"</code> result messages round-trip unchanged, verified against opencode's own <code>bash</code> tool loop.</li>
-      <li>Non-stream requests work too (<code>choices[0].message.tool_calls</code>).</li>
-    </ul>
+    <p>The normal user auth file is <code>~/.config/tokirecur/auth</code> unless the config location is overridden. See <a href="/docs/api#auth">how the daemon reads tokens</a>. Tool calling depends on the loaded model and template. The daemon can reuse compatible prefix state, but changing a system prompt or tool schema can make a turn cold.</p>
 
     <p class="callout">Next: <a href="/docs/commands">Command reference</a>, the full toki CLI.</p>
+    <nav class="doc-next" aria-label="Related documentation">
+      <p>Keep reading</p>
+      <ul>
+        <li><a href="/docs/install">Install Toki Recur</a></li>
+        <li><a href="/docs/api">API reference</a></li>
+      </ul>
+    </nav>
+    </div>
   </main>
 </div>
 

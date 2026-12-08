@@ -9,8 +9,10 @@ public.
 
 from __future__ import annotations
 
+import json
 import re
 import sys
+from html import unescape
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -19,6 +21,7 @@ REQUIRED = (
     "index.html",
     "404.html",
     "style.css",
+    "theme.css",
     "fonts.css",
     "head.js",
     "app.js",
@@ -38,6 +41,71 @@ FORBIDDEN = (
     "fonts.googleapis.com",
     "fonts.gstatic.com",
 )
+
+
+def check_discovery(pages: dict[str, str], errors: list[str]) -> None:
+    if not all((DIST / name).is_file() for name in ("sitemap.xml", "robots.txt", "index.html")):
+        return
+    locations = re.findall(r"<loc>([^<]+)</loc>", (DIST / "sitemap.xml").read_text(encoding="utf-8"))
+    if not locations:
+        errors.append("sitemap.xml: no <loc> entries")
+        return
+    root = urlsplit(locations[0])
+    origin = f"{root.scheme}://{root.netloc}"
+    document_urls = set()
+    titles = set()
+    descriptions = set()
+
+    for rel, text in pages.items():
+        if rel == "404.html":
+            continue
+        if rel == "index.html":
+            route = "/"
+        elif rel == "docs/index.html":
+            route = "/docs/"
+        else:
+            route = "/" + rel.removesuffix(".html")
+        canonical = origin + route
+        document_urls.add(canonical)
+        for label, pattern, expected in (
+            ("canonical", r'<link rel="canonical" href="([^"]+)">', canonical),
+            ("og:url", r'<meta property="og:url" content="([^"]+)">', canonical),
+            ("og:image", r'<meta property="og:image" content="([^"]+)">', origin + "/img/toki-bear.jpg"),
+        ):
+            if re.findall(pattern, text) != [expected]:
+                errors.append(f"{rel}: {label} must be {expected}")
+
+        for label, pattern, seen in (
+            ("title", r"<title>([^<]+)</title>", titles),
+            ("description", r'<meta name="description" content="([^"]+)">', descriptions),
+        ):
+            matches = re.findall(pattern, text)
+            value = unescape(matches[0]).strip() if len(matches) == 1 else ""
+            if not value or value in seen:
+                errors.append(f"{rel}: missing or duplicate {label}")
+            seen.add(value)
+
+        if rel.startswith("docs/"):
+            if len(re.findall(r"<h1(?:\s|>)", text)) != 1 or 'class="doc-lead"' not in text:
+                errors.append(f"{rel}: expected one H1 and a static introduction")
+            if text.count('itemtype="https://schema.org/BreadcrumbList"') != 1:
+                errors.append(f"{rel}: missing visible breadcrumb markup")
+
+    if len(locations) != len(document_urls) or set(locations) != document_urls:
+        errors.append("sitemap.xml: expected exactly one entry for every canonical page")
+    robots = (DIST / "robots.txt").read_text(encoding="utf-8")
+    if re.findall(r"(?m)^Sitemap: (.+)$", robots) != [origin + "/sitemap.xml"]:
+        errors.append("robots.txt: expected the canonical sitemap URL")
+
+    raw = re.findall(r'<script type="application/ld\+json">([^<]*)</script>', pages["index.html"])
+    try:
+        data = json.loads(raw[0]) if len(raw) == 1 else None
+        if not isinstance(data, dict) or (
+            data.get("@context"), data.get("@type"), data.get("url"), data.get("name")
+        ) != ("https://schema.org", "WebSite", origin + "/", "Toki Recur"):
+            raise ValueError
+    except ValueError:
+        errors.append("index.html: invalid or missing WebSite structured data")
 
 
 def main() -> int:
@@ -61,17 +129,15 @@ def main() -> int:
                 if bad in text:
                     errors.append(f"{rel}: contains forbidden text {bad!r}")
 
-    pages = sorted(DIST.rglob("*.html"))
+    pages = {page.relative_to(DIST).as_posix(): page.read_text(encoding="utf-8")
+             for page in sorted(DIST.rglob("*.html"))}
     total_ids = 0
-    for page in pages:
-        rel = page.relative_to(DIST).as_posix()
-        text = page.read_text(encoding="utf-8")
+    for rel, text in pages.items():
         if '<html lang="en">' not in text:
             errors.append(f"{rel}: missing <html lang=\"en\">")
-        if "<script>" in text or re.search(r"<script\s+[^>]*>[^<]", text):
+        executable = re.sub(r'<script type="application/ld\+json">[^<]*</script>', "", text)
+        if "<script>" in executable or re.search(r"<script\s+[^>]*>[^<]", executable):
             errors.append(f"{rel}: has an inline script (CSP blocks it)")
-        if "rel=\"canonical\"" not in text and page.name != "404.html":
-            errors.append(f"{rel}: missing canonical link")
 
         page_ids: set[str] = set()
         for match in re.finditer(r'\bid="([^"]+)"', text):
@@ -80,6 +146,11 @@ def main() -> int:
                 errors.append(f"{rel}: duplicate id {value!r}")
             page_ids.add(value)
             total_ids += 1
+
+        if rel.startswith("docs/"):
+            for anchor in re.findall(r'href="#([^"]+)"', text):
+                if anchor not in page_ids:
+                    errors.append(f"{rel}: missing fragment target #{anchor}")
 
         for match in re.finditer(r'(?:href|src)="(/(?!/)[^"]*)"', text):
             raw = match.group(1).split("#", 1)[0].split("?", 1)[0]
@@ -93,20 +164,7 @@ def main() -> int:
             if not target.exists():
                 errors.append(f"{rel}: broken local reference {match.group(1)}")
 
-    sitemap = (DIST / "sitemap.xml").read_text(encoding="utf-8")
-    locations = re.findall(r"<loc>([^<]+)</loc>", sitemap)
-    if not locations:
-        errors.append("sitemap.xml: no <loc> entries")
-    else:
-        parts = urlsplit(locations[0])
-        origin = f"{parts.scheme}://{parts.netloc}"
-        paths = {urlsplit(loc).path for loc in locations}
-        for path in ("/", "/docs/"):
-            if path not in paths:
-                errors.append(f"sitemap.xml: missing {origin}{path}")
-        for loc in locations:
-            if not loc.startswith(origin):
-                errors.append(f"sitemap.xml: {loc} is not on {origin}")
+    check_discovery(pages, errors)
 
     if errors:
         print("site build check failed:", file=sys.stderr)

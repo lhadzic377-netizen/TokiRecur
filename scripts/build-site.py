@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import re
 import shutil
 import sys
@@ -30,21 +31,12 @@ PUBLIC_FILES = (
     "privacy.html",
     "terms.html",
     "style.css",
+    "theme.css",
     "landing.css",
     "fonts.css",
     "head.js",
     "app.js",
-    "mechanism.js",
-    "motion.js",
     "tui.js",
-    "splash-cursor.js",
-    "splash-cursor.css",
-    "liquid-chrome.js",
-    "liquid-chrome.css",
-    "liquid-glass.css",
-    "liquid-glass.js",
-    "material.css",
-    "material.js",
     "components.js",
     "favicon.png",
     "favicon.ico",
@@ -243,6 +235,16 @@ def rewrite_html(mapping: dict[str, str], site_url: str) -> None:
             f'<meta name="twitter:image" content="{base}/img/toki-bear.jpg">',
             text,
         )
+
+        if path == DIST / "index.html":
+            website = json.dumps({
+                "@context": "https://schema.org",
+                "@type": "WebSite",
+                "name": "Toki Recur",
+                "alternateName": "TokiRecur",
+                "url": canonical,
+            }).replace("<", "\\u003c")
+            text = text.replace("</head>", f'<script type="application/ld+json">{website}</script>\n</head>', 1)
 
         path.write_text(text, encoding="utf-8")
 

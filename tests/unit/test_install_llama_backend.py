@@ -512,16 +512,15 @@ def test_pick_asset_future_cuda_minor_matches():
     assert asset["name"].endswith("cuda-14.1-x64.zip")
 
 
-def test_prune_cuda_runtime_major(tmp_path):
-    from tokirecur.cli import _prune_cuda_runtime_major
+def test_identifies_foreign_cuda_runtime_major(tmp_path):
+    from tokirecur.cli import _foreign_cuda_runtime
     for name in (
         "cudart64_12.dll", "cublas64_12.dll", "cudart64_13.dll",
         "cublasLt64_13.dll", "ggml-cuda.dll",
     ):
         (tmp_path / name).write_bytes(b"x")
-    _prune_cuda_runtime_major(tmp_path, "13")
-    left = {p.name for p in tmp_path.iterdir()}
-    assert left == {"cudart64_13.dll", "cublasLt64_13.dll", "ggml-cuda.dll"}
+    stale = {p.name for p in _foreign_cuda_runtime(tmp_path, "13")}
+    assert stale == {"cudart64_12.dll", "cublas64_12.dll"}
 
 
 def test_prune_foreign_gpu_libs_cuda(tmp_path):
@@ -761,6 +760,12 @@ def test_install_linux_cuda_pulls_paired_cudart(tmp_path, monkeypatch):
         def __init__(self, *a, **kw):
             pass
 
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
         def get(self, url, headers=None):
             class _Resp:
                 def json(self_inner):
@@ -841,6 +846,12 @@ def test_install_linux_sycl_requires_oneapi_runtime(tmp_path, monkeypatch):
         def __init__(self, *a, **kw):
             pass
 
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
         def get(self, url, headers=None):
             class _Resp:
                 def json(self_inner):
@@ -901,6 +912,12 @@ def test_install_linux_openvino_requires_gpu_plugin(tmp_path, monkeypatch):
 
     class FakeClient:
         def __init__(self, *a, **kw):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
             pass
 
         def get(self, url, headers=None):
@@ -2430,6 +2447,7 @@ def test_install_macos_cpu_uses_local_cpu_build(tmp_path, monkeypatch, capsys):
         lambda: str(local_dir / "llama-server"),
     )
     monkeypatch.setattr(diagnose, "_run", lambda argv, timeout=5.0: None)
+    monkeypatch.setattr(cli_mod, "_verify_backend_executable", lambda path: None)
 
     install_llama.callback(
         tag=None, dest=str(bin_dir), name=None, backend="cpu",

@@ -864,7 +864,9 @@ def _runtime_note(kind: str | None, build: str | None) -> str:
 
 def run() -> str:
     """Full diagnostic report (plain text, one line per row)."""
-    lines: list[str] = []
+    from .tui._terminal import terminal_profile
+
+    lines = [f"terminal: {terminal_profile().label}"]
     hw = gpu_hardware()
     if hw["backend"]:
         bits = [hw["backend"], hw["name"] or "unknown device"]

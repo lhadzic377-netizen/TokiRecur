@@ -7,7 +7,34 @@ let ws = null;
 let currentMode = "raw";
 let history = [];        // [{role, content, mode?}]
 let busy = false;
-let abortController = null;
+let generationMode = null;
+const streamUpdates = new Map();
+let streamFrame = null;
+
+function appendStream(el, chunk, afterPaint = null) {
+  if (!el || !chunk) return;
+  let update = streamUpdates.get(el);
+  if (!update) {
+    const last = el.lastChild;
+    const node = last?.nodeType === Node.TEXT_NODE ? last : el.appendChild(document.createTextNode(""));
+    update = { node, chunks: [], afterPaint };
+    streamUpdates.set(el, update);
+  }
+  update.chunks.push(chunk);
+  if (streamFrame === null) streamFrame = requestAnimationFrame(flushStream);
+}
+
+function flushStream() {
+  if (streamFrame !== null) cancelAnimationFrame(streamFrame);
+  streamFrame = null;
+  if (!streamUpdates.size) return;
+  for (const { node, chunks, afterPaint } of streamUpdates.values()) {
+    node.appendData(chunks.join(""));
+    afterPaint?.();
+  }
+  streamUpdates.clear();
+  scrollToBottom();
+}
 
 // ── Auth token persistence ───────────────────────────────────────────────
 
@@ -137,6 +164,7 @@ function connect() {
   ws.addEventListener("open", () => {
     $("#connection-status").textContent = "connected";
     $("#connection-status").className = "connection-status connected";
+    setBusy(false);
   });
 
   ws.addEventListener("close", () => {
@@ -144,6 +172,7 @@ function connect() {
     $("#connection-status").className = "connection-status error";
     // A drop while a request was in flight must not leave the input
     // disabled forever; the retry connection starts clean.
+    if (busy) onError("Connection lost. The response was interrupted.");
     setBusy(false);
     setTimeout(connect, 2000);
   });
@@ -233,9 +262,7 @@ function onStart(msg) {
 }
 
 function onToken(chunk) {
-  if (!activeTextEl) return;
-  activeTextEl.textContent += chunk;
-  scrollToBottom();
+  appendStream(activeTextEl, chunk);
 }
 
 function onReasoning(chunk) {
@@ -245,14 +272,17 @@ function onReasoning(chunk) {
   if (!activeThinkDetails) return;
   if (activeThinkDetails.hidden) activeThinkDetails.hidden = false;
   activeThinkText += chunk;
-  activeThinkBody.textContent = activeThinkText;
-  // Live byte count next to the toggle. Approximate token count would
-  // be nicer but bytes are cheap and good enough for a glance.
-  activeThinkBytes.textContent = `${activeThinkText.length} chars`;
-  scrollToBottom();
+  appendStream(activeThinkBody, chunk, () => {
+    activeThinkBytes.textContent = `${activeThinkText.length} chars`;
+  });
 }
 
 function onDone(msg) {
+  if (msg.error) {
+    onError(msg.error);
+    return;
+  }
+  flushStream();
   if (activeTextEl) {
     activeTextEl.classList.remove("streaming-cursor");
     activeTextEl.textContent = msg.text;
@@ -292,8 +322,8 @@ function onDone(msg) {
     }
   }
   if (msg.aborted) markStopped(activeMsgEl);
-  bumpSessionStats(msg.metrics, msg.cache);
-  if (msg.text && currentMode !== "compare") {
+  if (msg.text && !msg.error && !msg.aborted) {
+    bumpSessionStats(msg.metrics, msg.cache);
     history.push({ role: "assistant", content: msg.text });
     persistHistory();
   }
@@ -312,7 +342,7 @@ let comparePair = null;
 let comparePanels = {};
 let compareMetrics = { raw: null, cached: null };
 let compareFailed = { raw: false, cached: false };
-let lastComparePrompt = "";
+const compareRequests = new WeakMap();
 
 function onCompareStart(msg) {
   compareMetrics[msg.label] = null;
@@ -327,15 +357,22 @@ function onCompareStart(msg) {
 function onCompareToken(msg) {
   const panel = comparePanels[msg.label];
   if (!panel) return;
-  panel.textEl.textContent += msg.content;
-  scrollToBottom();
+  appendStream(panel.textEl, msg.content);
 }
 
 function onCompareDone(msg) {
+  flushStream();
   const panel = comparePanels[msg.label];
   if (!panel) return;
   panel.textEl.classList.remove("streaming-cursor");
-  panel.textEl.textContent = msg.text;
+  if (msg.error) {
+    const note = document.createElement("p");
+    note.className = "error";
+    note.textContent = msg.error;
+    panel.textEl.appendChild(note);
+  } else {
+    panel.textEl.textContent = msg.text;
+  }
   if (msg.text) panel.fullText = msg.text;
   // Per-side metrics now come from server in the done payload.
   if (msg.metrics) {
@@ -348,7 +385,7 @@ function onCompareDone(msg) {
     renderCompareSideMetrics();
   }
   if (msg.aborted) markStopped(comparePair);
-  if (msg.label === "cached") bumpSessionStats(msg.metrics, msg.cache);
+  if (msg.label === "cached" && !msg.error && !msg.aborted) bumpSessionStats(msg.metrics, msg.cache);
   if (msg.metrics && typeof msg.metrics.ttft_ms === "number") {
     pushTtftSample(msg.metrics.ttft_ms);
   }
@@ -420,32 +457,22 @@ function renderCompareSideMetrics() {
   if (hasError) {
     const rerun = document.createElement("button");
     rerun.className = "rerun-btn";
-    rerun.textContent = "↻ retry failed side";
-    rerun.onclick = () => rerunCompare();
+    rerun.textContent = "Retry comparison";
+    const request = compareRequests.get(comparePair);
+    rerun.onclick = () => rerunCompare(request);
     metricsBox.appendChild(rerun);
   }
 }
 
-function rerunCompare() {
-  if (!lastComparePrompt) return;
-  const sys = $("#system-prompt")?.value?.trim() || "";
-  const payload = {
-    mode: "compare",
-    prompt: lastComparePrompt,
-    system: sys || null,
-    max_tokens: parseInt($("#max-tokens").value, 10),
-    temperature: parseFloat($("#temperature").value),
-    history: history,
-    session_id: getSessionId(),
-  };
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    setBusy(true);
-    renderComparePair();
-    ws.send(JSON.stringify(payload));
-  }
+function rerunCompare(request) {
+  if (!request || busy) return;
+  if (!sendTurn(request)) return;
+  renderComparePair();
+  compareRequests.set(comparePair, request);
 }
 
 function onSummary(msg) {
+  flushStream();
   setBusy(false);
   if (!comparePair) return;
 
@@ -491,7 +518,8 @@ function onSummary(msg) {
 
   // Keep context for subsequent turns — use the raw answer, it is the
   // complete one (mirrors the TUI's compare behavior).
-  if (comparePanels.raw && comparePanels.raw.fullText) {
+  if (comparePanels.raw?.fullText && history.at(-1)?.role === "user" &&
+      history.at(-1)?.content === compareRequests.get(comparePair)?.prompt) {
     history.push({ role: "assistant", content: comparePanels.raw.fullText, mode: "compare" });
     persistHistory();
   }
@@ -514,7 +542,7 @@ function onSummary(msg) {
   if (!msg.identical) {
     const warn = document.createElement("span");
     warn.className = "diverge-warn";
-    warn.textContent = "⚠ cache changed the model's answer";
+    warn.textContent = "Answers differ in this run.";
     banner.appendChild(warn);
   }
 
@@ -656,14 +684,42 @@ function fmtMs(ms) {
 // ── Sending ────────────────────────────────────────────────────────────
 
 function setBusy(b) {
+  const wasBusy = busy;
   busy = b;
-  $("#send-btn").disabled = b;
+  $("#send-btn").disabled = b || ws?.readyState !== WebSocket.OPEN;
   $("#user-input").disabled = b;
+  for (const el of $$(".mode-btn, #clear-btn, #reset-session-btn, #session-override, #reset-cache-btn")) {
+    el.disabled = b;
+  }
   const stopBtn = $("#stop-btn");
   if (stopBtn) {
     stopBtn.hidden = !b;
     stopBtn.disabled = false;
   }
+  if (!b) {
+    generationMode = null;
+    if (wasBusy && (document.activeElement === document.body ||
+        document.activeElement === stopBtn || document.activeElement === $("#send-btn"))) {
+      $("#user-input").focus();
+    }
+  }
+}
+
+function sendTurn(payload) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    renderSystemNote("Chat is reconnecting. Your draft is still in the input.", "warn");
+    return false;
+  }
+  try {
+    const token = payload.mode === "raw" ? "" : getAuthToken();
+    ws.send(JSON.stringify(token ? { ...payload, auth_token: token } : payload));
+  } catch {
+    renderSystemNote("Could not send. Your draft is still in the input.", "error");
+    return false;
+  }
+  generationMode = payload.mode;
+  setBusy(true);
+  return true;
 }
 
 function abortRequest() {
@@ -745,12 +801,7 @@ function handleSlash(text) {
       renderSystemNote("slot state refreshed");
       break;
     case "/reset":
-      authFetch("/v1/cache/reset", { method: "POST" })
-        .then(() => {
-          fetchAndRenderSlots();
-          renderSystemNote("cache reset ok");
-        })
-        .catch(() => renderSystemNote("cache reset failed", "error"));
+      resetCache();
       break;
     case "/reprobe":
       probeHealth();
@@ -803,59 +854,53 @@ function sendMessage() {
   if (busy) return;
   const prompt = $("#user-input").value.trim();
   if (!prompt) return;
-  $("#user-input").value = "";
 
   if (prompt.startsWith("/")) {
+    $("#user-input").value = "";
     handleSlash(prompt);
     return;
   }
-
-  renderUserMessage(prompt);
-
-  if (currentMode === "compare") {
-    renderComparePair();
-    lastComparePrompt = prompt;
-  } else {
-    activeMsgEl = null;
-    activeTextEl = null;
-  }
-
-  setBusy(true);
-  history.push({ role: "user", content: prompt });
-  persistHistory();
 
   const payload = {
     mode: currentMode,
     prompt,
     system: $("#system-prompt").value.trim() || null,
     max_tokens: Math.min(8192, Math.max(64, parseInt($("#max-tokens").value, 10) || 2048)),
-    temperature: parseFloat($("#temperature").value),
+    temperature: Math.min(2, Math.max(0, parseFloat($("#temperature").value) || 0)),
     // Cap the context window at the last 20 messages so long sessions
     // stay well under the context budget (mirrors the TUI).
-    history: history.slice(0, -1).slice(-20),
+    history: history.slice(-20),
     session_id: getSessionId(),
-    // No auth_token in the payload: the web server holds its own
-    // credential and the WebSocket is gated by the session cookie.
-    // The token never crosses the socket.
   };
-  renderSessionId();
-  try {
-    ws.send(JSON.stringify(payload));
-  } catch (e) {
-    setBusy(false);
-    onError("websocket closed");
+  if (!sendTurn(payload)) return;
+  $("#user-input").value = "";
+  renderUserMessage(prompt);
+  if (payload.mode === "compare") {
+    renderComparePair();
+    compareRequests.set(comparePair, payload);
   }
+  history.push({ role: "user", content: prompt });
+  persistHistory();
+  renderSessionId();
 }
 
 function onError(msg) {
   // Defensive: always clear busy state. The server may send `error`
   // without a corresponding `done` (e.g., upstream 401), so we reset
   // here to avoid the user getting stuck with a disabled send button.
+  flushStream();
+  if (generationMode === "compare") {
+    for (const panel of Object.values(comparePanels)) {
+      panel.textEl.classList.remove("streaming-cursor");
+    }
+  }
   setBusy(false);
   if (activeTextEl) {
     activeTextEl.classList.remove("streaming-cursor");
     activeTextEl.classList.add("error");
-    activeTextEl.textContent = `[error] ${msg}`;
+    const note = document.createElement("p");
+    note.textContent = `[error] ${msg}`;
+    activeTextEl.appendChild(note);
   } else {
     const el = document.createElement("div");
     el.className = "message assistant";
@@ -868,6 +913,10 @@ function onError(msg) {
   }
   activeMsgEl = null;
   activeTextEl = null;
+  activeThinkDetails = null;
+  activeThinkBody = null;
+  activeThinkBytes = null;
+  activeThinkText = "";
 }
 
 function escapeHtml(s) {
@@ -907,7 +956,7 @@ function setMode(mode) {
   currentMode = mode;
   $$(".mode-btn").forEach((b) => {
     const active = b.dataset.mode === mode;
-    b.setAttribute("aria-selected", active ? "true" : "false");
+    b.setAttribute("aria-pressed", String(active));
   });
   const pill = $("#status-pill");
   pill.className = `status-pill status-${mode}`;
@@ -925,9 +974,11 @@ function loadConfig() {
 
 const SLOT_FETCH_INTERVAL_MS = 1500;
 let slotFetchTimer = null;
+let slotFetch = null;
 
 function fetchAndRenderSlots() {
-  authFetch("/v1/cache/state").then((r) => {
+  if (slotFetch) return slotFetch;
+  slotFetch = authFetch("/v1/cache/state").then((r) => {
     if (!r.ok) throw new Error("status " + r.status);
     return r.json();
   }).then((state) => {
@@ -944,7 +995,27 @@ function fetchAndRenderSlots() {
     }
   }).catch(() => {
     renderSlots({ slots: [], sessions: {}, spill_count: 0 });
-  });
+  }).finally(() => { slotFetch = null; });
+  return slotFetch;
+}
+
+async function resetCache() {
+  const button = $("#reset-cache-btn");
+  if (button.disabled || busy) return;
+  button.disabled = true;
+  try {
+    const response = await authFetch("/v1/cache/reset", { method: "POST" });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const result = await response.json();
+    if (result.status === "error") throw new Error(result.detail || "Daemon rejected the reset.");
+    if (slotFetch) await slotFetch;
+    await fetchAndRenderSlots();
+    renderSystemNote("Cache cleared.");
+  } catch (error) {
+    renderSystemNote(`Could not clear cache: ${error.message}`, "error");
+  } finally {
+    button.disabled = busy;
+  }
 }
 
 function renderSlots(state) {
@@ -1012,10 +1083,12 @@ function startSlotPolling() {
 
 const METRICS_FETCH_INTERVAL_MS = 2000;
 let metricsFetchTimer = null;
+let metricsFetch = null;
 const ttftSamples = [];  // rolling buffer of last 20 TTFTs
 
 function fetchAndRenderMetrics() {
-  authFetch("/v1/metrics/live").then((r) => {
+  if (metricsFetch) return metricsFetch;
+  metricsFetch = authFetch("/v1/metrics/live").then((r) => {
     if (!r.ok) return null;
     return r.json();
   }).then((m) => {
@@ -1025,7 +1098,8 @@ function fetchAndRenderMetrics() {
     $("#metric-misses").textContent = m.cache_misses || 0;
     $("#metric-skipped").textContent = m.tokens_skipped || 0;
     $("#metric-slots").textContent = m.active_slots || 0;
-  }).catch(() => {});
+  }).catch(() => {}).finally(() => { metricsFetch = null; });
+  return metricsFetch;
 }
 
 function startMetricsPolling() {
@@ -1243,7 +1317,7 @@ document.addEventListener("DOMContentLoaded", () => {
       cycleMaxTokens();
       return;
     }
-    if (e.key === "Enter" && !e.shiftKey) {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
       e.preventDefault();
       sendMessage();
     }
@@ -1275,11 +1349,7 @@ document.addEventListener("DOMContentLoaded", () => {
     autoScroll = true;
   });
 
-  $("#reset-cache-btn").addEventListener("click", () => {
-    authFetch("/v1/cache/reset", { method: "POST" }).then(() => {
-      fetchAndRenderSlots();
-    });
-  });
+  $("#reset-cache-btn").addEventListener("click", resetCache);
 
   $("#reset-session-btn").addEventListener("click", () => {
     clearSession();
@@ -1341,15 +1411,55 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#precision-btn").addEventListener("click", () => runPrecisionCheck(false));
   $("#refresh-metrics-btn").addEventListener("click", () => fetchAndRenderMetrics());
 
-  // Backend URL changes should re-probe.
-  ["raw-url", "daemon-url"].forEach((id) => {
-    const el = $("#" + id);
-    if (el) el.addEventListener("change", () => probeHealth());
-  });
-
   // ── Collapsible side panels (swipe in/out) ───────────────────────────
 
   const PANEL_KEYS = { left: "toki:panel:left", right: "toki:panel:right" };
+  const compactQuery = matchMedia("(max-width: 1000px)");
+  const appEl = $("#app");
+  const chatPanels = { left: $("#chat-settings"), right: $("#slots-panel") };
+  const compactButtons = { left: $("#compact-settings"), right: $("#compact-stats") };
+  let compactPanel = null;
+
+  function syncPanelAccess() {
+    for (const side of ["left", "right"]) {
+      const panel = chatPanels[side];
+      if (panel) panel.inert = compactQuery.matches
+        ? compactPanel !== side
+        : appEl.classList.contains(`${side}-collapsed`);
+    }
+    const covered = compactQuery.matches && compactPanel !== null;
+    $("#messages").inert = covered;
+    $(".input-area").inert = covered;
+  }
+
+  function setCompactPanel(side, restoreFocus = false) {
+    const previous = compactPanel;
+    compactPanel = side;
+    appEl.classList.toggle("compact-settings", side === "left");
+    appEl.classList.toggle("compact-stats", side === "right");
+    for (const key of ["left", "right"]) {
+      compactButtons[key]?.setAttribute("aria-expanded", String(key === side));
+    }
+    syncPanelAccess();
+    if (side) chatPanels[side]?.querySelector(".close-panel")?.focus();
+    else if (restoreFocus && previous) compactButtons[previous]?.focus();
+  }
+
+  for (const side of ["left", "right"]) {
+    compactButtons[side]?.addEventListener("click", () => {
+      setCompactPanel(compactPanel === side ? null : side);
+    });
+    chatPanels[side]?.querySelector(".close-panel")?.addEventListener("click", () => {
+      setCompactPanel(null, true);
+    });
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && compactPanel) {
+      event.preventDefault();
+      setCompactPanel(null, true);
+    }
+  });
+  compactQuery.addEventListener("change", () => setCompactPanel(null));
   const PANEL_LIMITS = {
     left: { min: 160, max: 560, open: 340 },
     right: { min: 160, max: 480, open: 280 },
@@ -1367,6 +1477,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const appEl = $("#app");
     if (!appEl) return;
     appEl.classList.toggle(side === "left" ? "left-collapsed" : "right-collapsed", collapsed);
+    syncPanelAccess();
     const handle = $("#" + (side === "left" ? "edge-left" : "edge-right"));
     if (handle) {
       handle.setAttribute("aria-expanded", collapsed ? "false" : "true");

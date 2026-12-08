@@ -12,9 +12,19 @@ Two things were wrong:
   command that answers nothing cannot be told apart from a broken one.
 """
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from tokirecur.tui.app import TokiApp
+from tokirecur.tui.client import DaemonClient
+
+
+@pytest.fixture(autouse=True)
+def isolate_tui(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setattr(DaemonClient, "health_llama", AsyncMock(return_value="ok"))
+    monkeypatch.setattr(DaemonClient, "health_daemon", AsyncMock(return_value="ok"))
 
 _PROM = """
 # HELP toki_requests_total Total requests

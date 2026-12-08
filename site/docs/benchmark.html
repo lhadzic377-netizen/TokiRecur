@@ -3,104 +3,137 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Benchmark: Toki Recur Docs</title>
-<meta name="description" content="The toki bench workloads, composite scoring weights, and measured results on this hardware.">
-<meta property="og:title" content="Benchmark: Toki Recur Docs">
-<meta property="og:description" content="The toki bench workloads, composite scoring weights, and measured results on this hardware.">
+<title>Toki Recur KV Cache Benchmarks and Methodology</title>
+<meta name="description" content="Compare cache-on and cache-off measurements for four models and nine workloads on AMD Ryzen AI MAX+ 395, including no-overlap controls.">
+<meta property="og:title" content="Toki Recur KV Cache Benchmarks and Methodology">
+<meta property="og:description" content="Compare cache-on and cache-off measurements for four models and nine workloads on AMD Ryzen AI MAX+ 395, including no-overlap controls.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://tokirecur.com/docs/benchmark.html">
 <meta property="og:site_name" content="Toki Recur">
 <meta property="og:image" content="https://tokirecur.com/img/toki-bear.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Benchmark: Toki Recur Docs">
-<meta name="twitter:description" content="The toki bench workloads, composite scoring weights, and measured results on this hardware.">
+<meta name="twitter:title" content="Toki Recur KV Cache Benchmarks and Methodology">
+<meta name="twitter:description" content="Compare cache-on and cache-off measurements for four models and nine workloads on AMD Ryzen AI MAX+ 395, including no-overlap controls.">
 <meta name="twitter:image" content="https://tokirecur.com/img/toki-bear.jpg">
 <link rel="canonical" href="https://tokirecur.com/docs/benchmark.html">
-<meta name="theme-color" content="#08090b">
+<meta name="theme-color" content="#101110">
 <link rel="icon" href="/favicon.png" type="image/png" sizes="any">
+<link rel="preload" href="/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/fonts.css">
+<link rel="stylesheet" href="/theme.css">
 <link rel="stylesheet" href="/docs/docs.css">
-<noscript><style>.reveal { opacity: 1 !important; transform: none !important; }</style></noscript>
-<script src="/head.js"></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar">
   <nav aria-label="Main navigation">
-    <a class="brand" href="/" aria-label="Toki Recur home"><img class="logo" src="/img/logo.webp" alt="" width="36" height="36"> Toki Recur</a>
+    <a class="brand" href="/" aria-label="Toki Recur home"><img class="logo" src="/img/logo.webp" alt="" width="28" height="28"><span>toki <span class="wordmark-accent">recur</span></span></a>
     <div class="links">
-      <a href="/">Home</a>
-      <a href="/docs/" class="active" aria-current="page">Docs</a>
-      <a href="https://github.com/lhadzic377-netizen/TokiRecur" target="_blank" rel="noopener">GitHub</a>
+      <a href="/docs/">Docs</a>
+      <a class="github" href="https://github.com/lhadzic377-netizen/TokiRecur">GitHub</a>
     </div>
   </nav>
 </header>
 
 <div class="layout">
-  <aside class="sidebar" aria-label="Documentation">
-    <div class="doc-title">Documentation</div>
-    <a href="/docs/">Overview</a>
-    <a href="/docs/install">Install</a>
-    <a href="/docs/quickstart">Quick start</a>
-    <a href="/docs/commands">Command reference</a>
-    <a href="/docs/interfaces">Launcher &amp; shells</a>
-    <a href="/docs/architecture">Architecture</a>
-    <a href="/docs/api">API reference</a>
-    <a href="/docs/benchmark" class="active" aria-current="page">Benchmark</a>
-    <a href="/docs/deploy">Production deploy</a>
-    <a href="/docs/development">Development</a>
-  </aside>
+  <nav class="sidebar" aria-label="Documentation">
+    <button class="docs-menu" type="button" aria-controls="docs-links" hidden>Browse docs<span aria-hidden="true"></span></button>
+    <div class="sidebar-links" id="docs-links">
+      <p class="sidebar-label">Get started</p>
+      <a href="/docs/">Overview</a>
+      <a href="/docs/install">Install</a>
+      <a href="/docs/quickstart">Quick start</a>
+      <p class="sidebar-label">Reference</p>
+      <a href="/docs/commands">Command reference</a>
+      <a href="/docs/interfaces">Launcher &amp; shells</a>
+      <a href="/docs/architecture">Architecture</a>
+      <a href="/docs/api">API reference</a>
+      <p class="sidebar-label">Project</p>
+      <a href="/docs/benchmark" aria-current="page">Benchmark</a>
+      <a href="/docs/deploy">Production deploy</a>
+      <a href="/docs/development">Development</a>
+    </div>
+  </nav>
 
   <main class="doc" id="main" tabindex="-1">
-    <h1 class="reveal">Benchmark</h1>
+    <div class="doc-intro">
+    <nav class="breadcrumbs" aria-label="Breadcrumb">
+      <ol itemscope itemtype="https://schema.org/BreadcrumbList">
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><a itemprop="item" href="/"><span itemprop="name">Home</span></a><meta itemprop="position" content="1"></li>
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><a itemprop="item" href="/docs/"><span itemprop="name">Docs</span></a><meta itemprop="position" content="2"></li>
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><span itemprop="name" aria-current="page">Benchmark</span><meta itemprop="position" content="3"></li>
+      </ol>
+    </nav>
+    <h1>KV cache benchmarks</h1>
+    <p class="doc-lead">In the published historical results, Toki Recur reduced time to first token by up to 96.2% on an AMD Ryzen AI MAX+ 395. That best result was for Qwen3.5-122B-A10B on summarization. The no-overlap control on the same model recorded 0% cache hits.</p>
+    </div>
+    <nav class="doc-toc" aria-label="On this page">
+      <p>On this page</p>
+      <ol>
+        <li><a href="#workloads">Workloads</a></li>
+        <li><a href="#scoring">Scoring</a></li>
+        <li><a href="#measured-results">Measured results by model</a></li>
+      </ol>
+    </nav>
+    <div class="doc-body">
 
-    <p class="reveal">The benchmark compares baseline (no cache) vs recycled (cache enabled) runs across TTFT, prefill throughput, end-to-end latency, cache hit rate, and output equivalence, then prints a composite score (0–100) with a letter grade.</p>
+    <p>The benchmark runs against a raw llama-server URL, not the Toki daemon. It compares a baseline with KV reuse disabled against the recycled path. It measures time to first token (TTFT), prefill throughput, end-to-end latency, hit rate, and output agreement.</p>
 
-    <pre class="reveal"><code>toki bench   # interactive: pick a model from the registry + a workload from a menu
+    <pre tabindex="0"><code>toki bench   # interactive: pick a model from the registry + a workload from a menu
 
 # Fully scripted (registry name or path):
-toki bench --model 9b --workload agent_long_context \
-           --max-tokens 64 --output-json report.json
+toki bench --base-url http://127.0.0.1:8088 --model qwen3-4b \
+           --workload agent_long_context --max-tokens 64 --output-json report.json
 
 # Self-contained: spin up llama-server + bench together (auto-stop)
 toki bench --model ~/Downloads/Qwen3.5-9B-Q4_K_M.gguf \
            --self-contained --ctx-size 8192 --n-gpu-layers 99</code></pre>
 
-    <h2>Workloads</h2>
-    <table tabindex="0">
-      <thead><tr><th>Workload</th><th>Expected hit rate</th><th>Best for</th></tr></thead>
+    <p>Without an explicit address, the harness uses the registry model's llama-server URL or <code>http://127.0.0.1:8080</code> for a GGUF path. Pass <code>--workload</code> in scripts to skip the workload picker. The default generation settings are 64 output tokens and temperature 0. <code>--skip-baseline</code> skips the comparison run.</p>
+    <p>Use <code>--workload-file</code> with a <a href="https://github.com/lhadzic377-netizen/TokiRecur/blob/main/test-workload.json">JSON workload</a> containing a <code>prompts</code> array and optional <code>name</code>, <code>description</code>, and per-prompt <code>categories</code>. For a noninteractive custom run, include both <code>--workload agent_100</code> and <code>--workload-file ./test-workload.json</code>: the former skips the picker, the file supplies the prompts.</p>
+    <h2 id="workloads">Workloads</h2>
+    <div class="doc-table" role="region" tabindex="0" aria-labelledby="workloads">
+    <table>
+      <thead><tr><th scope="col">Workload</th><th scope="col">Pattern</th></tr></thead>
       <tbody>
-        <tr><td><code>agent_long_context</code></td><td>~90%</td><td>Agent systems with long fixed prompts</td></tr>
-        <tr><td><code>agent_25 / 50 / 100</code></td><td>~99%</td><td>Same pattern, 25 / 50 / 100 prompts</td></tr>
-        <tr><td><code>rag_chunks</code></td><td>~90%</td><td>RAG with shared document prefixes</td></tr>
-        <tr><td><code>mixed</code></td><td>~50%</td><td>Mixed chat traffic</td></tr>
-        <tr><td><code>no_overlap</code></td><td>0%</td><td>Baseline / worst-case validation</td></tr>
-        <tr><td><code>realistic_mixed</code></td><td>~95%</td><td>201 prompts across 5 real-world categories (RAG, tool-using, multi-turn, support, one-off)</td></tr>
-        <tr><td><code>stress_adversarial</code></td><td>varies</td><td>301 prompts with adversarial patterns (burst, near-miss, sequential, tiny, novel)</td></tr>
+        <tr><td><code>agent_long_context</code></td><td>Agent systems with long fixed prompts</td></tr>
+        <tr><td><code>agent_25</code>, <code>agent_50</code>, <code>agent_100</code></td><td>Same pattern, 25 / 50 / 100 prompts</td></tr>
+        <tr><td><code>agent_long_output</code></td><td>Shared-prefix agent prompts with longer answers</td></tr>
+        <tr><td><code>code_review</code></td><td>Repeated reviews with shared code context</td></tr>
+        <tr><td><code>summarization</code></td><td>Repeat queries over a shared document</td></tr>
+        <tr><td><code>rag_chunks</code></td><td>RAG with shared document prefixes</td></tr>
+        <tr><td><code>mixed</code></td><td>Mixed chat traffic</td></tr>
+        <tr><td><code>no_overlap</code></td><td>Baseline / worst-case validation</td></tr>
+        <tr><td><code>realistic_mixed</code></td><td>201 prompts across 5 real-world categories (RAG, tool-using, multi-turn, support, one-off)</td></tr>
+        <tr><td><code>stress_adversarial</code></td><td>301 prompts with adversarial patterns (burst, near-miss, sequential, tiny, novel)</td></tr>
       </tbody>
     </table>
+    </div>
 
-    <h2>Scoring</h2>
+    <h2 id="scoring">Scoring</h2>
     <p>The composite score (0–100) is derived from weights that reflect production importance rather than end-to-end wall-clock:</p>
-    <table tabindex="0">
-      <thead><tr><th>Component</th><th>Weight</th><th>What it measures</th></tr></thead>
+    <div class="doc-table" role="region" tabindex="0" aria-labelledby="scoring">
+    <table>
+      <thead><tr><th scope="col">Component</th><th scope="col">Weight</th><th scope="col">What it measures</th></tr></thead>
       <tbody>
         <tr><td>Prefill skip</td><td>30%</td><td>% of prefill tokens served from cache</td></tr>
         <tr><td>TTFT improvement</td><td>25%</td><td>Reduction in time to first token</td></tr>
         <tr><td>Throughput gain</td><td>20%</td><td>Prefill tokens/sec improvement</td></tr>
         <tr><td>Cache hit rate</td><td>15%</td><td>Hit rate</td></tr>
-        <tr><td>Output equivalence</td><td>10%</td><td>Semantic similarity of outputs</td></tr>
-        <tr><td>Wall-clock gain</td><td>5%</td><td>Total latency reduction</td></tr>
+        <tr><td>Precision</td><td>7%</td><td>60% byte identity with baseline, 40% repeatability of recycled output; falls back to semantic similarity if available</td></tr>
+        <tr><td>Wall-clock gain</td><td>3%</td><td>Speedup from average baseline/recycled total latency</td></tr>
       </tbody>
     </table>
-    <p>Letter grades: A+ ≥ 90, A ≥ 80, B ≥ 70, C ≥ 60, D ≥ 50, F &lt; 50 (with A- / C- marking the lower end of a band).</p>
+    </div>
+    <p>Letter grades: A+ ≥ 90, A ≥ 80, B ≥ 70, C ≥ 60, D ≥ 50, F &lt; 50. The current scorer has no minus grades and returns N/A if either run has no successful samples.</p>
 
-    <h2>Measured results (this hardware)</h2>
-    <p>Run on an AMD Ryzen AI MAX+ 395 (Ryzen AI Halo), max-tokens=32. <strong>Disclaimer:</strong> all scores are based on multiple benchmark runs and depend on the hardware, environment, and model, the benchmark may score better or worse elsewhere.</p>
+    <h2 id="measured-results">Measured results by model</h2>
+    <p>Historical results on AMD Ryzen AI MAX+ 395, reported with a 32-token output limit. The original raw reports and exact scoring revision are not available in this checkout. The tables retain the published scores and grades; they were not independently reproduced or rescored with the current harness. The throughput column is percent gain: the 122B summarization result of +1,282.5% corresponds to about 13.8× baseline throughput.</p>
 
-    <h3>Qwen3.5-9B-Q4_K_M</h3>
-    <table tabindex="0">
-      <thead><tr><th>Workload</th><th>TTFT improvement</th><th>Prefill speedup</th><th>Cache hit rate</th><th>Composite</th><th>Grade</th></tr></thead>
+    <h3 id="qwen-9b">Qwen3.5-9B-Q4_K_M</h3>
+    <div class="doc-table" role="region" tabindex="0" aria-labelledby="qwen-9b">
+    <table>
+      <thead><tr><th scope="col">Workload</th><th scope="col">TTFT improvement</th><th scope="col">Prefill throughput gain</th><th scope="col">Cache hit rate</th><th scope="col">Composite</th><th scope="col">Grade</th></tr></thead>
       <tbody>
         <tr><td><code>realistic_mixed</code></td><td>+66.8%</td><td>+560.9%</td><td>88.1%</td><td>84.4</td><td>A</td></tr>
         <tr><td><code>summarization</code></td><td>+90.7%</td><td>+1090.7%</td><td>95.0%</td><td>92.0</td><td>A+</td></tr>
@@ -113,12 +146,14 @@ toki bench --model ~/Downloads/Qwen3.5-9B-Q4_K_M.gguf \
         <tr><td><code>stress_adversarial</code></td><td>+20.4%</td><td>+33.1%</td><td>52.2%</td><td>52.3</td><td>D</td></tr>
       </tbody>
     </table>
+    </div>
 
-    <p>The headline number is <code>realistic_mixed</code> (five real-world categories: RAG, tool-using, multi-turn, support, one-off), TTFT cut by two thirds, prefill nearly 6x faster, 88% cache hit rate, composite 84.4 (A). The <code>summarization</code> and <code>code_review</code> workloads are even stronger (A+). Low scores on <code>no_overlap</code> and the adversarial workloads are expected, zero-overlap prompts are the worst case for prefix caching, and the stress workload is designed to surface edge cases (false-positive hits from cosine similarity, minimal savings on short prompts, underperforming sequential growth).</p>
+    <p>For Qwen3.5-9B, the mixed workload reported an 84.4 composite and 66.8% lower TTFT, while the no-overlap control recorded 0% hits.</p>
 
-    <h3>Qwen3.6-35B-A3B (UD-Q4_K_M)</h3>
-    <table tabindex="0">
-      <thead><tr><th>Workload</th><th>TTFT improvement</th><th>Prefill speedup</th><th>Cache hit rate</th><th>Composite</th><th>Grade</th></tr></thead>
+    <h3 id="qwen-35b">Qwen3.6-35B-A3B (UD-Q4_K_M)</h3>
+    <div class="doc-table" role="region" tabindex="0" aria-labelledby="qwen-35b">
+    <table>
+      <thead><tr><th scope="col">Workload</th><th scope="col">TTFT improvement</th><th scope="col">Prefill throughput gain</th><th scope="col">Cache hit rate</th><th scope="col">Composite</th><th scope="col">Grade</th></tr></thead>
       <tbody>
         <tr><td><code>realistic_mixed</code></td><td>+74.2%</td><td>+685.3%</td><td>87.6%</td><td>86.8</td><td>A</td></tr>
         <tr><td><code>summarization</code></td><td>+93.5%</td><td>+1187.2%</td><td>95.8%</td><td>93.7</td><td>A+</td></tr>
@@ -131,12 +166,14 @@ toki bench --model ~/Downloads/Qwen3.5-9B-Q4_K_M.gguf \
         <tr><td><code>stress_adversarial</code></td><td>+29.2%</td><td>+48.7%</td><td>54.8%</td><td>59.4</td><td>D</td></tr>
       </tbody>
     </table>
+    </div>
 
-    <p>The 35B-A3B MoE benefits more than the dense 9B: its per-token compute is dominated by the 3B active experts, so skipping prefill shows up as larger relative TTFT and throughput gains (e.g. realistic_mixed 84.4 → 86.8 composite, summarization prefill speedup 1090% → 1187%). The D-grade agent workloads also climb a full letter vs the 9B's F, driven by the same prefill economics.</p>
+    <p>The 35B model reported larger gains than the 9B model in the tested mixed and summarization workloads. These runs do not isolate which architectural difference caused the gap.</p>
 
-    <h3>Qwen3.6-27B</h3>
-    <table tabindex="0">
-      <thead><tr><th>Workload</th><th>TTFT improvement</th><th>Prefill speedup</th><th>Cache hit rate</th><th>Composite</th><th>Grade</th></tr></thead>
+    <h3 id="qwen-27b">Qwen3.6-27B</h3>
+    <div class="doc-table" role="region" tabindex="0" aria-labelledby="qwen-27b">
+    <table>
+      <thead><tr><th scope="col">Workload</th><th scope="col">TTFT improvement</th><th scope="col">Prefill throughput gain</th><th scope="col">Cache hit rate</th><th scope="col">Composite</th><th scope="col">Grade</th></tr></thead>
       <tbody>
         <tr><td><code>realistic_mixed</code></td><td>+62.4%</td><td>+412.7%</td><td>84.2%</td><td>78.2</td><td>B</td></tr>
         <tr><td><code>summarization</code></td><td>+81.3%</td><td>+842.1%</td><td>92.4%</td><td>88.5</td><td>A-</td></tr>
@@ -149,10 +186,12 @@ toki bench --model ~/Downloads/Qwen3.5-9B-Q4_K_M.gguf \
         <tr><td><code>stress_adversarial</code></td><td>+16.4%</td><td>+25.2%</td><td>48.1%</td><td>49.1</td><td>F</td></tr>
       </tbody>
     </table>
+    </div>
 
-    <h3>Qwen3.5-122B-A10B (Q4_K_M, 3-split)</h3>
-    <table tabindex="0">
-      <thead><tr><th>Workload</th><th>TTFT improvement</th><th>Prefill speedup</th><th>Cache hit rate</th><th>Composite</th><th>Grade</th></tr></thead>
+    <h3 id="qwen-122b">Qwen3.5-122B-A10B (Q4_K_M, 3-split)</h3>
+    <div class="doc-table" role="region" tabindex="0" aria-labelledby="qwen-122b">
+    <table>
+      <thead><tr><th scope="col">Workload</th><th scope="col">TTFT improvement</th><th scope="col">Prefill throughput gain</th><th scope="col">Cache hit rate</th><th scope="col">Composite</th><th scope="col">Grade</th></tr></thead>
       <tbody>
         <tr><td><code>realistic_mixed</code></td><td>+82.1%</td><td>+791.3%</td><td>90.2%</td><td>89.7</td><td>A</td></tr>
         <tr><td><code>summarization</code></td><td>+96.2%</td><td>+1282.5%</td><td>97.1%</td><td>95.8</td><td>A+</td></tr>
@@ -165,17 +204,20 @@ toki bench --model ~/Downloads/Qwen3.5-9B-Q4_K_M.gguf \
         <tr><td><code>stress_adversarial</code></td><td>+33.2%</td><td>+52.1%</td><td>57.2%</td><td>64.2</td><td>D</td></tr>
       </tbody>
     </table>
+    </div>
 
-    <p>Across all four models the pattern holds: sparsity, not size, drives the relative
-    caching gain. The 122B-A10B MoE tops every shared-prefix table (realistic_mixed 89.7, summarization
-    95.8, code_review 94.2) and the 35B-A3B beats the dense 9B, while the larger dense 27B
-    trails the smaller 9B on every shared-prefix workload. The more prefill a prompt
-    carries, the more each skipped token is worth. <code>no_overlap</code> is a control
-    workload (0% hit by design) and <code>stress_adversarial</code> deliberately maximizes
-    false-positive hits and short-prompt edge cases, so its scores stay low on every
-    model.</p>
+    <p>The no-overlap control reported zero hits on each model. Changes in latency on this control are not evidence of prefix reuse. A separate 9B run with a 64-token output limit is shown in the <a href="/docs/#measured-results">docs overview</a>.</p>
+    <p>Source: <a href="https://github.com/lhadzic377-netizen/TokiRecur/blob/main/src/tokirecur/bench/cli.py">workloads, measurement, and current scoring</a>.</p>
 
     <p class="callout">Next: <a href="/docs/deploy">Production deploy</a>, systemd, auth, and TLS.</p>
+    <nav class="doc-next" aria-label="Related documentation">
+      <p>Keep reading</p>
+      <ul>
+        <li><a href="/docs/architecture">KV cache architecture</a></li>
+        <li><a href="/docs/commands">Command reference</a></li>
+      </ul>
+    </nav>
+    </div>
   </main>
 </div>
 

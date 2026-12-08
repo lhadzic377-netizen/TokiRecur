@@ -55,8 +55,7 @@ class ChatLog(VerticalScroll):
 
     Each user message is rendered as a left-aligned line; each
     assistant message with role badge, cache-hit badge and inline
-    metrics. The in-flight assistant line is mutated on every streamed
-    token (cheap in-place re-render).
+    metrics. Streaming deltas are painted at most once per frame.
 
     Built on ``VerticalScroll`` + an inner ``Static`` surface: the
     surface grows with the transcript and the container provides real
@@ -74,6 +73,7 @@ class ChatLog(VerticalScroll):
         self._current_assistant_reasoning: str = ""
         self._current_assistant_mode: str = "cached"
         self._streaming_line_idx: int | None = None
+        self._stream_paint_pending = False
 
     def compose(self) -> Any:
         yield self._surface
@@ -127,13 +127,13 @@ class ChatLog(VerticalScroll):
     def append_assistant_token(self, token: str) -> None:
         """Tokens arrive fast; buffer and re-render the live line."""
         self._current_assistant_text += token
-        self._refresh_streaming_line()
+        self._queue_stream_paint()
 
     def append_assistant_reasoning(self, token: str) -> None:
         """Thinking-mode delta: streamed dimmed on the live line, rendered
         separately at end_assistant for the final transcript."""
         self._current_assistant_reasoning += token
-        self._refresh_streaming_line()
+        self._queue_stream_paint()
 
     def end_assistant(
         self,
@@ -142,6 +142,7 @@ class ChatLog(VerticalScroll):
         hit: bool = False,
         soft_hit: bool = False,
         error: str | None = None,
+        stopped: bool = False,
         ttft_ms: float = 0.0,
         total_ms: float = 0.0,
         tokens_generated: int = 0,
@@ -165,7 +166,9 @@ class ChatLog(VerticalScroll):
             self._streaming_line_idx = None
             return
 
-        if mode == "raw":
+        if stopped:
+            badge_text, badge_style = "stopped", "yellow"
+        elif mode == "raw":
             # Raw mode bypasses the cache entirely; there's no hit/miss
             # verdict. Use a neutral badge that signals "intentional
             # bypass" rather than the misleading "✗ miss".
@@ -235,7 +238,7 @@ class ChatLog(VerticalScroll):
         head.append(f"[{ts}] ", style="dim")
         head.append("compare ", style="bold magenta")
         if speedup is None:
-            head.append("[one side failed]", style="red")
+            head.append("[timing unavailable]", style="dim")
         else:
             speedup_color = (
                 "green" if speedup > 1.05 else
@@ -254,8 +257,10 @@ class ChatLog(VerticalScroll):
         )
         self.write(head)
 
-        if speedup is None:
-            return
+        for label, answer in (("Raw", raw_text), ("Cached", cached_text)):
+            line = Text(f"  {label} ▸ ", style=f"bold {art.YELLOW}")
+            line.append(answer, style="white")
+            self.write(line)
 
         # Body
         body = Text()
@@ -299,12 +304,20 @@ class ChatLog(VerticalScroll):
             text.append("…", style="dim")
         return text
 
+    def _queue_stream_paint(self) -> None:
+        if not self.is_mounted:
+            self._refresh_streaming_line()
+        elif not self._stream_paint_pending:
+            self._stream_paint_pending = True
+            self.set_timer(1 / 30, self._refresh_streaming_line)
+
     def _refresh_streaming_line(self) -> None:
         """Rebuild the in-flight assistant line in place so the user
         sees tokens as they stream, not only after the response ends."""
+        self._stream_paint_pending = False
         if self._streaming_line_idx is not None and self._streaming_line_idx < len(self._lines):
             self._lines[self._streaming_line_idx] = self._streaming_text()
-        self._rerender()
+            self._rerender()
 
     def _replace_streaming_line(self, final_text: Text) -> None:
         if self._streaming_line_idx is not None and self._streaming_line_idx < len(self._lines):

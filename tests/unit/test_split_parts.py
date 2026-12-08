@@ -18,12 +18,11 @@ import pytest
 from tokirecur.ctl import (
     _model_needs_lazy_load,
     _model_weight_gb,
-    _resolve_split_gaps,
 )
 from tokirecur.ggufsplit import (
     LAZY_TENSOR_NAMES,
+    SplitInfo,
     lazy_tensor_bytes,
-    read_split_info,
 )
 
 # ── GGUF header builders ───────────────────────────────────────────────
@@ -82,98 +81,38 @@ def _write_part(path, *, count: int, index: int, tensors=None, size: int = 0):
 # ── the resolver ───────────────────────────────────────────────────────
 
 def test_resolver_links_a_part_published_under_another_name(tmp_path, monkeypatch):
-    """The Engram file is shard 6 under a different name; it gets linked."""
-    local = tmp_path / "model"
-    first = local / "IQ2_XXS" / "Model-IQ2_XXS-00001-of-00006.gguf"
-    _write_part(first, count=6, index=0)
-    for i in (2, 3, 4, 5):
-        _write_part(local / "IQ2_XXS" / f"Model-IQ2_XXS-0000{i}-of-00006.gguf",
-                    count=6, index=i - 1)
-    # The missing part, published under its own name.
-    engram = local / "Engram-IQ4_NL.gguf"
-    _write_part(engram, count=6, index=5)
+    """A root-to-root alias must work without Windows symlink privileges."""
+    from tokirecur import ctl
 
-    calls = []
+    first, alias = "M-00001-of-00002.gguf", "Engram.gguf"
+    parts = {first: 0, alias: 1}
 
-    def fake_header(repo_id, path, endpoint=None):
-        calls.append(path)
-        if path == "Engram-IQ4_NL.gguf":
-            return read_split_info(engram)
-        return None
+    def download(repo, part, directory, **kwargs):
+        _write_part(directory / part, count=2, index=parts[part])
+        return str(directory / part)
 
-    monkeypatch.setattr("tokirecur.ctl._remote_split_header", fake_header)
-
-    def fake_download(repo_id, filename, local_dir=None, endpoint=None):
-        return str(local / filename)
-
-    import huggingface_hub
-    monkeypatch.setattr(huggingface_hub, "hf_hub_download", fake_download)
-
-    linked = _resolve_split_gaps(
-        "owner/repo",
-        ["IQ2_XXS/Model-IQ2_XXS-00001-of-00006.gguf", "Engram-IQ4_NL.gguf"],
-        "IQ2_XXS/Model-IQ2_XXS-00001-of-00006.gguf",
-        local,
+    monkeypatch.setattr(ctl, "remote_split_header", lambda *a, **k: SplitInfo(2, 1, 1043))
+    monkeypatch.setattr(ctl, "download_artifact", download)
+    actual, _ = ctl._download_model_files(
+        "owner/repo", tmp_path, first, dict.fromkeys(parts), "https://mirror.example",
+        "a" * 40, None,
     )
-    assert len(linked) == 1
-    target = local / "IQ2_XXS" / "Model-IQ2_XXS-00006-of-00006.gguf"
-    assert target.is_symlink()
-    assert target.resolve() == engram.resolve()
+    assert actual == tmp_path / first
+    assert (tmp_path / "M-00002-of-00002.gguf").samefile(tmp_path / alias)
 
 
-def test_resolver_does_nothing_when_every_part_is_present(tmp_path, monkeypatch):
-    local = tmp_path / "model"
-    first = local / "M-00001-of-00003.gguf"
-    _write_part(first, count=3, index=0)
-    for i in (2, 3):
-        _write_part(local / f"M-0000{i}-of-00003.gguf", count=3, index=i - 1)
+def test_resolver_refuses_missing_or_ambiguous_shards(tmp_path, monkeypatch):
+    from tokirecur import ctl
 
-    def fail(*a, **k):
-        raise AssertionError("must not look for remote headers")
-
-    monkeypatch.setattr("tokirecur.ctl._remote_split_header", fail)
-    linked = _resolve_split_gaps(
-        "owner/repo", ["M-00001-of-00003.gguf"],
-        "M-00001-of-00003.gguf", local,
-    )
-    assert linked == []
-
-
-def test_resolver_ignores_a_file_that_is_not_part_of_the_split(tmp_path, monkeypatch):
-    """A different quantisation of the same model is not our shard 6."""
-    local = tmp_path / "model"
-    first = local / "M-00001-of-00003.gguf"
-    _write_part(first, count=3, index=0)
-    _write_part(local / "M-00002-of-00003.gguf", count=3, index=1)
-    # A file whose header says it is part of a DIFFERENT split.
-    other = local / "Other-IQ4_NL.gguf"
-    _write_part(other, count=9, index=8)
-
-    monkeypatch.setattr(
-        "tokirecur.ctl._remote_split_header",
-        lambda repo_id, path, endpoint=None: read_split_info(other),
-    )
-    linked = _resolve_split_gaps(
-        "owner/repo", ["M-00001-of-00003.gguf", "Other-IQ4_NL.gguf"],
-        "M-00001-of-00003.gguf", local,
-    )
-    assert linked == []
-
-
-def test_resolver_ignores_a_model_that_is_not_a_split(tmp_path, monkeypatch):
-    local = tmp_path / "model"
-    plain = local / "plain.gguf"
-    plain.parent.mkdir(parents=True)
-    plain.write_bytes(_header([_kv("general.architecture", _STRING, _string("llama"))]))
-
-    monkeypatch.setattr(
-        "tokirecur.ctl._remote_split_header",
-        lambda *a, **k: pytest.fail("must not probe remote headers"),
-    )
-    linked = _resolve_split_gaps(
-        "owner/repo", ["plain.gguf"], "plain.gguf", local,
-    )
-    assert linked == []
+    first = "M-00001-of-00002.gguf"
+    for aliases, error in [([], "missing"), (["A.gguf", "B.gguf"], "ambiguous")]:
+        monkeypatch.setattr(ctl, "remote_split_header", lambda *a, **k: SplitInfo(2, 1, 1043))
+        with pytest.raises(RuntimeError, match=f"{error} split part"):
+            ctl._download_model_files(
+                "owner/repo", tmp_path, first, dict.fromkeys([first, *aliases]),
+                "https://mirror.example", "a" * 40, None,
+            )
+        assert not list(tmp_path.iterdir())
 
 
 # ── the lazy-load decision ─────────────────────────────────────────────

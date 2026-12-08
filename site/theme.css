@@ -1,0 +1,17 @@
+/* Shared by the homepage and documentation. */
+:root {
+  --bg: #101110;
+  --bg-2: #151614;
+  --panel: #191a17;
+  --panel-2: #22231f;
+  --fg: #f3f2e9;
+  --fg-dim: #cbc9be;
+  --muted: #aaa99e;
+  --line: #33342e;
+  --line-strong: #66665c;
+  --brand: #ffd60f;
+  --brand-soft: rgb(255 214 15 / 0.13);
+  --radius: 6px;
+  --container: 1240px;
+  --gutter: clamp(20px, 4vw, 48px);
+}

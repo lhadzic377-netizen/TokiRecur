@@ -394,8 +394,9 @@ def tui(daemon_url: str, raw_url: str, auth_token: str | None) -> None:
     \b
     Keys (TUI):
       Ctrl+1  raw       Ctrl+L  clear chat    Ctrl+U  new session
-      Ctrl+2  cached    Ctrl+R  reprobe       Ctrl+M  toggle panels
-      Ctrl+3  compare   Ctrl+P  precision     Ctrl+C  quit
+      Ctrl+2  cached    Ctrl+R  reprobe       F2      toggle metrics
+      Ctrl+3  compare   Ctrl+P  precision     Esc     stop response
+      Ctrl+C  quit
 
     \b
     Slash commands:
@@ -407,10 +408,13 @@ def tui(daemon_url: str, raw_url: str, auth_token: str | None) -> None:
         click.echo("error: toki tui requires an interactive terminal (TTY).", err=True)
         click.echo("hint: run from an interactive terminal.", err=True)
         raise SystemExit(2)
-    if os.environ.get("TOKI_CLI") == "1":
+    from ..tui._terminal import terminal_profile
+
+    profile = terminal_profile()
+    if profile.reason:
         from ..clichat import run_cli_chat
 
-        click.echo("note: TOKI_CLI=1 — using the plain CLI chat.", err=True)
+        click.echo(f"note: {profile.reason}; using the plain CLI chat.", err=True)
         raise SystemExit(run_cli_chat(
             daemon_url=daemon_url, raw_url=raw_url, auth_token=auth_token,
         ))
@@ -1872,6 +1876,7 @@ def repair() -> None:
 @click.option("--endpoint", default=None,
               help="HF mirror base URL, e.g. http://localhost:8090 "
                    "(overrides HF_ENDPOINT).")
+@click.option("--revision", help="Hugging Face branch, tag, or commit to pull.")
 @click.option("--use", "use_it", is_flag=True,
               help="Start the model stack and select it everywhere.")
 @click.option("--reasoning", "reasoning", default="auto",
@@ -1890,8 +1895,8 @@ def repair() -> None:
               help="How many tokens the drafter may propose per block "
                    "(default: 15 on CUDA/ROCm/SYCL, 3 on Vulkan, where a "
                    "long draft costs more to verify than it saves).")
-def pull(repo: str, name: str | None, gguf_file: str | None, ctx_size: int,
-         kv: str, endpoint: str | None, use_it: bool,
+def pull(repo: str, name: str | None, gguf_file: str | None, ctx_size: int | None,
+         kv: str, endpoint: str | None, revision: str | None, use_it: bool,
          reasoning: str, draft: bool | None, draft_quant: str,
          draft_n_max: int | None) -> None:
     """Download a GGUF from Hugging Face and register it.
@@ -1906,11 +1911,11 @@ def pull(repo: str, name: str | None, gguf_file: str | None, ctx_size: int,
     from ..ctl import pull_model, use_model
     try:
         spec = pull_model(repo, name, file=gguf_file, ctx_size=ctx_size,
-                          kv=kv, endpoint=endpoint, reasoning=reasoning,
+                          kv=kv, endpoint=endpoint, revision=revision, reasoning=reasoning,
                           choose_file=_pick_gguf_interactive,
                           draft=draft, draft_quant=draft_quant,
                           draft_n_max=draft_n_max)
-    except (ValueError, RuntimeError, KeyError) as e:
+    except (ValueError, RuntimeError, KeyError, OSError) as e:
         click.echo(f"error: {e}", err=True)
         raise SystemExit(1) from None
     click.echo(f"pulled '{spec.name}' -> {spec.gguf}")
@@ -1929,7 +1934,12 @@ def pull(repo: str, name: str | None, gguf_file: str | None, ctx_size: int,
             f"active: base model (pick one in `toki` settings)"
         )
     if use_it:
-        use_model(spec.name)
+        try:
+            use_model(spec.name)
+        except (ValueError, RuntimeError, OSError) as exc:
+            raise click.ClickException(
+                f"'{spec.name}' was downloaded and registered, but could not start: {exc}"
+            ) from None
         click.echo(f"model '{spec.name}' is up and active everywhere.")
     else:
         click.echo(
@@ -2607,17 +2617,23 @@ def _local_binary_backend(local_path: str) -> str | None:
 
 def _install_from_local(
     local_path: str, *, asset_name: str | None, bin_dir: Path,
-    exe_name: str, backend: str, os_name: str,
+    exe_name: str, backend: str, os_name: str, resources,
 ) -> None:
     """Copy a locally-built llama-server into ``bin_dir`` using the
     same safe-copy path as a release asset, then run the post-install
     backend verify. Used by the local-build fallback so the rest of
     the launcher sees a uniform ``STATE_ROOT/bin/llama-server``.
     """
+    import tempfile
+
     src = Path(local_path)
+    live = bin_dir
+    work = resources.enter_context(
+        tempfile.TemporaryDirectory(prefix=".toki-stage-", dir=live.parent),
+    )
+    bin_dir = Path(work)
     dst = bin_dir / exe_name
-    _sweep_stale_backups(bin_dir, exe_name)
-    _safe_copy_replace(src, dst)
+    shutil.copy2(src, dst)
     # Local builds don't ship separate libggml-*.so files alongside
     # the binary on every host — when they do (CUDA/ROCm Linux
     # dynamic builds), copy them too so the post-install verify
@@ -2625,7 +2641,7 @@ def _install_from_local(
     src_dir = src.parent
     for side in src_dir.iterdir():
         if side.is_file() and side != src:
-            _safe_copy_replace(side, bin_dir / side.name)
+            shutil.copy2(side, bin_dir / side.name)
     # Even with a local ROCm/CUDA build, prune any stray CPU/GPU
     # libs from a previous install that don't match this backend.
     _prune_foreign_gpu_libs(bin_dir, backend)
@@ -2634,7 +2650,6 @@ def _install_from_local(
             dst.chmod(dst.stat().st_mode | 0o111)
         except OSError:
             pass
-    click.echo(f"installed: {dst}")
     from ..diagnose import binary_backend
     landed = (binary_backend(str(dst)) or "unknown").lower()
     if landed == "unknown":
@@ -2655,6 +2670,9 @@ def _install_from_local(
         raise SystemExit(1)
     else:
         click.echo(f"verify: landed backend {landed} (expected {backend})")
+    _verify_backend_executable(dst)
+    published = _publish_backend(bin_dir, live, exe_name, backend)
+    click.echo(f"installed: {published}")
 
 
 def _cuda_runtime_archive_name(main_asset_name: str) -> str | None:
@@ -2694,8 +2712,8 @@ def _prefer_cuda12(
     return cuda12 + [p for p in patterns if p not in cuda12]
 
 
-def _prune_cuda_runtime_major(bin_dir: Path, keep_major: str) -> None:
-    """Remove cudart/cublas runtime files built for a different major.
+def _foreign_cuda_runtime(bin_dir: Path, keep_major: str):
+    """Find cudart/cublas runtime files built for a different major.
 
     A leftover cudart64_12.dll (or libcudart.so.12) must not satisfy
     the runtime check for a 13.x build: ggml-cuda looks for the 13
@@ -2709,10 +2727,7 @@ def _prune_cuda_runtime_major(bin_dir: Path, keep_major: str) -> None:
             m = (re.search(r"64_(\d+)", lib.name)
                  or re.search(r"\.so\.(\d+)", lib.name))
             if m and m.group(1) != keep_major:
-                try:
-                    lib.unlink()
-                except OSError:
-                    pass
+                yield lib
 
 
 def _find_cuda_runtime_asset(
@@ -2768,14 +2783,15 @@ def _download_and_unpack_zip(api, asset: dict, bin_dir: Path,
     import zipfile
     with tempfile.TemporaryDirectory(prefix="toki-llama-") as tmp:
         tmp_dir = Path(tmp)
-        zip_path = tmp_dir / asset["name"]
+        zip_path = _release_archive_path(tmp_dir, asset)
         _stream_download_with_retry(
             api, asset["browser_download_url"], zip_path,
             label=f"{progress_prefix}download {asset['name']}",
         )
+        _check_release_digest(zip_path, asset)
         if zip_path.suffix == ".zip":
             with zipfile.ZipFile(zip_path) as zf:
-                zf.extractall(tmp_dir)
+                _extract_zip_release(zf, tmp_dir)
         else:
             import tarfile
             with tarfile.open(zip_path) as tf:
@@ -2791,6 +2807,120 @@ def _download_and_unpack_zip(api, asset: dict, bin_dir: Path,
             target = bin_dir / target_name
             target.parent.mkdir(parents=True, exist_ok=True)
             _safe_copy_replace(src, target)
+
+
+def _release_archive_path(directory: Path, asset: dict) -> Path:
+    from ..model_hub import artifact_path
+
+    name = artifact_path(asset["name"])
+    if "/" in name:
+        raise click.ClickException(f"invalid release asset name: {name!r}")
+    return directory / name
+
+
+def _check_release_digest(archive: Path, asset: dict) -> None:
+    import hashlib
+    import hmac
+
+    digest = asset.get("digest")
+    if not digest:
+        return  # Older GitHub releases don't publish a digest.
+    if not re.fullmatch(r"sha256:[a-fA-F0-9]{64}", digest):
+        raise click.ClickException(f"invalid published checksum for {archive.name}")
+    checksum = hashlib.sha256()
+    with archive.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            checksum.update(chunk)
+    if not hmac.compare_digest(checksum.hexdigest(), digest[7:].lower()):
+        raise click.ClickException(f"SHA-256 mismatch for {archive.name}; retry the install")
+
+
+def _extract_zip_release(archive, directory: Path) -> None:
+    from ..model_hub import artifact_path
+
+    for member in archive.infolist():
+        artifact_path(member.filename.rstrip("/"))
+    archive.extractall(directory)
+
+
+def _verify_backend_executable(binary: Path) -> None:
+    try:
+        probe = subprocess.run(
+            [str(binary.resolve()), "--version"], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise click.ClickException(
+            f"staged backend could not execute ({exc}); check OS, architecture and permissions"
+        ) from None
+    if probe.returncode != 0:
+        detail = probe.stderr.strip() or probe.stdout.strip() or f"exit {probe.returncode}"
+        raise click.ClickException(
+            f"staged backend did not run: {detail}. Check native runtime libraries and CPU support."
+        )
+    click.echo("self-check: " + _version_banner(probe.stdout, probe.stderr))
+
+
+def _publish_backend(stage: Path, live: Path, exe_name: str, backend: str,
+                     cuda_major: str | None = None) -> Path:
+    """Swap verified files into place and roll back if a live file cannot be replaced."""
+    import tempfile
+
+    from ..ctl import _flock
+
+    with _flock(live):
+        existing = live / exe_name
+        kind = (_local_binary_backend(str(existing)) or "").lower() if existing.is_file() else ""
+        if (kind in _GPU_BACKEND_FILES and backend == "cpu"
+                and os.environ.get("TOKI_INSTALL_LLAMA_FORCE_DOWNGRADE") != "1"):
+            raise click.ClickException(
+                f"refusing to replace the existing {kind} backend with a CPU fallback. "
+                f"Use --backend {kind}, or set TOKI_INSTALL_LLAMA_FORCE_DOWNGRADE=1."
+            )
+        live.mkdir(exist_ok=True)
+        retired = Path(tempfile.mkdtemp(prefix=".toki-backup-", dir=live.parent))
+        moved: list[tuple[Path, Path]] = []
+        installed: list[Path] = []
+        try:
+            # Keep unrelated user tools. Replace this build's files and remove old foreign libs.
+            old = {live / f.relative_to(stage) for f in stage.rglob("*") if f.is_file()}
+            for other, patterns in _GPU_BACKEND_FILES.items():
+                if other != backend:
+                    for pattern in patterns:
+                        old.update(live.glob(pattern))
+            if cuda_major:
+                old.update(_foreign_cuda_runtime(live, cuda_major))
+            for dst in sorted(old):
+                if dst.exists() or dst.is_symlink():
+                    backup = retired / dst.relative_to(live)
+                    backup.parent.mkdir(parents=True, exist_ok=True)
+                    dst.replace(backup)
+                    moved.append((backup, dst))
+            for src in sorted(stage.rglob("*"), key=lambda f: f.name == exe_name):
+                if src.is_file():
+                    dst = live / src.relative_to(stage)
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    src.replace(dst)
+                    installed.append(dst)
+        except OSError as exc:
+            try:
+                for dst in reversed(installed):
+                    dst.unlink()
+                for backup, dst in reversed(moved):
+                    backup.replace(dst)
+            except OSError:
+                raise click.ClickException(
+                    f"backend replacement and rollback failed; previous files remain at {retired}"
+                ) from None
+            raise click.ClickException(
+                f"backend update was rolled back: {exc}. Check permissions or stop the stack."
+            ) from None
+        finally:
+            # Never remove a backup that could not be restored after a failure.
+            if not any(p.is_file() or p.is_symlink() for p in retired.rglob("*")):
+                shutil.rmtree(retired, ignore_errors=True)
+        shutil.rmtree(retired, ignore_errors=True)
+    return live / exe_name
 
 
 def _detect_gfx_version() -> str | None:
@@ -3205,6 +3335,18 @@ def install_llama(tag: str | None, dest: str | None, name: str | None,
     arm64 Linux) falls back to a vendor-compatible build (Vulkan/CPU),
     never to another vendor's runtime.
     """
+    from contextlib import ExitStack
+
+    try:
+        with ExitStack() as resources:
+            _install_llama(tag, dest, name, backend, gfx, profile, force_cpu, resources)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from None
+
+
+def _install_llama(tag: str | None, dest: str | None, name: str | None,
+                   backend: str, gfx: str | None, profile: bool,
+                   force_cpu: bool, resources) -> None:
     import platform
     import tempfile
     import zipfile
@@ -3385,7 +3527,7 @@ def install_llama(tag: str | None, dest: str | None, name: str | None,
                 )
                 _install_from_local(local, asset_name=None,
                                     bin_dir=bin_dir, exe_name=exe_name,
-                                    backend="cpu", os_name=os_name)
+                                    backend="cpu", os_name=os_name, resources=resources)
                 return
             if (not explicit_cpu
                     and local_kind in ("cuda", "rocm", "vulkan", "sycl",
@@ -3398,7 +3540,7 @@ def install_llama(tag: str | None, dest: str | None, name: str | None,
                 )
                 _install_from_local(local, asset_name=None,
                                     bin_dir=bin_dir, exe_name=exe_name,
-                                    backend=local_kind, os_name=os_name)
+                                    backend=local_kind, os_name=os_name, resources=resources)
                 return
 
     # Refuse to silently downgrade a working GPU binary to CPU. When
@@ -3493,7 +3635,9 @@ def install_llama(tag: str | None, dest: str | None, name: str | None,
             )
         return
 
-    api = httpx.Client(timeout=30.0, follow_redirects=True)
+    api = resources.enter_context(
+        httpx.Client(timeout=30.0, follow_redirects=True),
+    )
     # Authenticate when a token is available (CI provides GITHUB_TOKEN;
     # local users can set TOKI_GITHUB_TOKEN) to avoid the unauthenticated
     # API rate limit when several machines fetch concurrently.
@@ -3559,7 +3703,7 @@ def install_llama(tag: str | None, dest: str | None, name: str | None,
             backend = _local_binary_backend(local) or backend
             return _install_from_local(local, asset_name=None,
                                        bin_dir=bin_dir, exe_name=exe_name,
-                                       backend=backend, os_name=os_name)
+                                       backend=backend, os_name=os_name, resources=resources)
         names = ", ".join(a.get("name", "") for a in assets[:12])
         raise RuntimeError(
             f"no asset matching {backend} for {os_name}/{arch} in {tag_name}; "
@@ -3586,7 +3730,7 @@ def install_llama(tag: str | None, dest: str | None, name: str | None,
                 return _install_from_local(
                     local, asset_name=None, bin_dir=bin_dir,
                     exe_name=exe_name, backend=local_kind,
-                    os_name=os_name,
+                    os_name=os_name, resources=resources,
                 )
         if local and matched_backend == "cpu" and backend != "cpu":
             click.echo(
@@ -3599,7 +3743,7 @@ def install_llama(tag: str | None, dest: str | None, name: str | None,
             backend = _local_binary_backend(local) or backend
             return _install_from_local(local, asset_name=None,
                                        bin_dir=bin_dir, exe_name=exe_name,
-                                       backend=backend, os_name=os_name)
+                                       backend=backend, os_name=os_name, resources=resources)
         if os_name == "macos" and backend == "cpu":
             click.echo(
                 "note: macOS has no separate CPU build; the universal "
@@ -3609,25 +3753,40 @@ def install_llama(tag: str | None, dest: str | None, name: str | None,
             f"note: no {backend} build for {os_name}/{arch}; "
             f"installing {matched_backend} instead"
         )
-        backend = matched_backend
+        backend = matched_backend or backend
+    live = bin_dir
+    if backend == "cpu" and existing.is_file():
+        existing_kind = (_local_binary_backend(str(existing)) or "").lower()
+        if (existing_kind in _GPU_BACKEND_FILES
+                and os.environ.get("TOKI_INSTALL_LLAMA_FORCE_DOWNGRADE") != "1"):
+            raise click.ClickException(
+                f"refusing CPU fallback over existing {existing_kind}; "
+                f"retry with --backend {existing_kind}."
+            )
+    work = resources.enter_context(
+        tempfile.TemporaryDirectory(prefix=".toki-stage-", dir=live.parent),
+    )
+    bin_dir = Path(work)
     click.echo(f"downloading {asset['name']} ({asset['size'] / 1048576:.0f} MB)...")
 
+    cuda_major = None
     with tempfile.TemporaryDirectory(prefix="toki-llama-") as tmp:
-        zip_path = Path(tmp) / asset["name"]
+        zip_path = _release_archive_path(Path(tmp), asset)
         _stream_download_with_retry(
             api, asset["browser_download_url"], zip_path,
             label=f"download {asset['name']}",
         )
+        _check_release_digest(zip_path, asset)
         # Windows assets are .zip; Linux/macOS are .tar.gz (and older
         # releases used .zip everywhere, so accept both).
         if zip_path.suffix == ".zip":
             with zipfile.ZipFile(zip_path) as zf:
-                zf.extractall(tmp)
+                _extract_zip_release(zf, Path(tmp))
         else:
             import tarfile
 
             with tarfile.open(zip_path) as tf:
-                _extract_tar_safe(tf, tmp)
+                _extract_tar_safe(tf, Path(tmp))
 
         matches = sorted(Path(tmp).rglob(exe_name))
         if not matches:
@@ -3654,7 +3813,7 @@ def install_llama(tag: str | None, dest: str | None, name: str | None,
         if matched_backend == "cuda":
             m_major = re.search(r"cuda-(\d+)\.", asset["name"])
             if m_major:
-                _prune_cuda_runtime_major(bin_dir, m_major.group(1))
+                cuda_major = m_major.group(1)
             cudart = _find_cuda_runtime_asset(assets, asset["name"])
             if cudart is None:
                 click.echo(
@@ -3673,8 +3832,6 @@ def install_llama(tag: str | None, dest: str | None, name: str | None,
                 )
     if os_name != "windows":
         dst.chmod(dst.stat().st_mode | 0o111)
-    click.echo(f"installed: {dst}")
-
     # A CUDA build without its runtime loads ggml-cuda, fails, and
     # silently runs on CPU. Check the runtime explicitly and prove the
     # binary enumerates a CUDA device before calling it good.
@@ -3946,21 +4103,9 @@ def install_llama(tag: str | None, dest: str | None, name: str | None,
         click.echo(f"verify: landed backend {landed} (expected {backend})")
 
     # Self-check: the binary must actually execute before we call it good.
-    try:
-        probe = subprocess.run(
-            [str(dst), "--version"],
-            capture_output=True, text=True, timeout=30,
-        )
-        if probe.returncode == 0:
-            click.echo("self-check: " + _version_banner(probe.stdout, probe.stderr))
-        else:
-            click.echo(
-                f"warning: {dst} --version failed (rc={probe.returncode}): "
-                f"{probe.stderr.strip() or probe.stdout.strip()}",
-                err=True,
-            )
-    except (OSError, subprocess.SubprocessError) as e:
-        click.echo(f"warning: could not self-check {dst}: {e}", err=True)
+    _verify_backend_executable(dst)
+    dst = _publish_backend(bin_dir, live, exe_name, backend, cuda_major)
+    click.echo(f"installed: {dst}")
 
     if name:
         env = None

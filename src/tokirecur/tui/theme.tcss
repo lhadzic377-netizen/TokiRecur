@@ -65,6 +65,14 @@ Screen {
     border-left: round $border-hi;
 }
 
+.compact-chat #sidebar {
+    display: none;
+}
+
+.compact-chat #chat-container {
+    padding: 0 1;
+}
+
 #status-bar {
     dock: none;
     background: $background;

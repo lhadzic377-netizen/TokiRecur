@@ -5,11 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Toki Recur — Chat</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231b1f2b'/%3E%3Ctext x='16' y='22' font-size='14' text-anchor='middle' fill='%237c9eff' font-family='monospace'%3E%E2%AC%B4%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="/static/style.css?v=8">
+<link rel="stylesheet" href="/static/style.css?v=11">
 </head>
 <body>
 <div class="app" id="app">
-    <aside class="sidebar">
+  <aside class="sidebar" id="chat-settings" aria-label="Chat settings">
+    <button class="close-panel ghost-btn-sm" type="button">Close settings</button>
     <header class="brand">
       <h1>Toki Recur</h1>
       <p class="subtitle">KV cache reuse for LLM inference</p>
@@ -17,23 +18,23 @@
 
     <section class="config">
       <h2>Inference path</h2>
-      <div class="mode-toggle" role="tablist" aria-label="Inference mode">
-        <button class="mode-btn" data-mode="raw" aria-selected="true">
+      <div class="mode-toggle" role="group" aria-label="Inference mode">
+        <button class="mode-btn" data-mode="raw" aria-pressed="true">
           <span class="mode-label">Raw</span>
-          <span class="mode-desc">direct to llama-server, no cache</span>
+          <span class="mode-desc">direct to llama-server, bypasses Toki</span>
         </button>
-        <button class="mode-btn" data-mode="cached" aria-selected="false">
+        <button class="mode-btn" data-mode="cached" aria-pressed="false">
           <span class="mode-label">Cached</span>
           <span class="mode-desc">through Toki Recur daemon</span>
         </button>
-        <button class="mode-btn" data-mode="compare" aria-selected="false">
+        <button class="mode-btn" data-mode="compare" aria-pressed="false">
           <span class="mode-label">Compare</span>
           <span class="mode-desc">run both, side-by-side</span>
         </button>
       </div>
 
       <h2>System prompt</h2>
-      <textarea id="system-prompt" placeholder="(optional — sets the model's role and behaviour for every turn)" rows="4"></textarea>
+      <textarea id="system-prompt" aria-label="System prompt" placeholder="Optional instructions for every turn" rows="4"></textarea>
 
       <div class="row">
         <label>
@@ -58,14 +59,14 @@
         <span id="llama-status" class="status-badge status-unknown">checking…</span>
       </div>
       <label class="backend-row">
-        <input id="raw-url" type="text" value="">
+        <input id="raw-url" aria-label="llama-server address" type="text" value="" readonly>
       </label>
       <div class="backend-status-row">
         <span class="backend-status-label">toki daemon</span>
         <span id="daemon-status" class="status-badge status-unknown">checking…</span>
       </div>
       <label class="backend-row">
-        <input id="daemon-url" type="text" value="">
+        <input id="daemon-url" aria-label="Toki daemon address" type="text" value="" readonly>
       </label>
 
       <details class="auth-section">
@@ -75,7 +76,7 @@
           <input id="auth-token" type="password" placeholder="TOKI_AUTH_TOKEN" autocomplete="off">
         </label>
         <button id="test-conn-btn" class="ghost-btn-sm" type="button">Test connection</button>
-        <p class="auth-hint">Only needed when the web UI itself runs without a token (legacy setups). The sign-in flow above is the supported path.</p>
+        <p class="auth-hint">Only needed if the web server has no daemon token configured. This is not a chat sign-in.</p>
       </details>
 
       <h2>Session</h2>
@@ -106,17 +107,22 @@
 
   <main class="main">
     <header class="main-header">
+      <div class="compact-tools">
+        <button id="compact-settings" type="button" aria-controls="chat-settings" aria-expanded="false">Settings</button>
+        <button id="compact-stats" type="button" aria-controls="slots-panel" aria-expanded="false">Metrics</button>
+      </div>
       <div id="status-pill" class="status-pill status-raw">raw</div>
       <div id="ctx-pill" class="ctx-pill" title="current session context usage">ctx —</div>
-      <div id="build-chip" class="build-chip" title="UI build — reload if this doesn't match the running server">v10</div>
-      <div id="connection-status" class="connection-status">connecting…</div>
+      <div id="build-chip" class="build-chip" title="UI build — reload if this doesn't match the running server">v11</div>
+      <div id="connection-status" class="connection-status" role="status">Connecting…</div>
     </header>
 
-    <div id="messages" class="messages">
+    <div id="messages" class="messages" role="region" aria-label="Conversation" tabindex="0">
       <div class="welcome">
-        <h2>Welcome to Toki Recur</h2>
-        <p>Pick an inference path on the left, type a prompt below, and watch the model respond.</p>
-        <p class="hint">Try <code>compare</code> mode to see raw vs cached side-by-side with latency and divergence stats.</p>
+        <p class="workspace-label">Toki Recur / Local inference</p>
+        <h2>Start a conversation</h2>
+        <p>Chat with your local model. Use Settings to run directly, route through Toki, or compare both paths.</p>
+        <p class="hint"><kbd>Enter</kbd> to send · <kbd>Shift + Enter</kbd> for a new line</p>
       </div>
     </div>
 
@@ -124,31 +130,31 @@
 
     <footer class="input-area">
       <div class="input-row">
-        <textarea id="user-input" placeholder="Type a message…  (try /help)" rows="2"></textarea>
+        <textarea id="user-input" aria-label="Message" placeholder="Message the local model…" rows="2"></textarea>
         <button id="stop-btn" class="ghost-btn" type="button" hidden>Stop</button>
-        <button id="send-btn" class="primary-btn">Send</button>
+        <button id="send-btn" class="primary-btn" type="button" disabled>Send</button>
       </div>
     </footer>
   </main>
 
-  <aside class="slots-panel" id="slots-panel">
+  <aside class="slots-panel" id="slots-panel" aria-label="Inference metrics">
+    <button class="close-panel ghost-btn-sm" type="button">Close metrics</button>
     <details class="panel" open>
       <summary class="slots-header">
         <h3>Slot state</h3>
-        <button id="reset-cache-btn" class="ghost-btn-sm" type="button" title="Clear all slot state" onclick="event.stopPropagation()">reset</button>
       </summary>
       <div id="slots-list" class="slots-list">
         <div class="slots-empty">awaiting first request…</div>
       </div>
       <footer class="slots-footer">
         <span id="slots-stats">0 slots · 0 spills</span>
+        <button id="reset-cache-btn" class="ghost-btn-sm" type="button">Reset cache</button>
       </footer>
     </details>
 
     <details class="panel" open>
       <summary class="slots-header">
         <h3>Live metrics</h3>
-        <button id="refresh-metrics-btn" class="ghost-btn-sm" type="button" onclick="event.stopPropagation()">refresh</button>
       </summary>
       <div id="metrics-list" class="metrics-list">
         <div class="metric-row">
@@ -176,12 +182,14 @@
         <div class="sparkline-header">TTFT (last 20)</div>
         <svg id="ttft-sparkline" class="ttft-sparkline" viewBox="0 0 200 40" preserveAspectRatio="none"></svg>
       </div>
+      <footer class="slots-footer">
+        <button id="refresh-metrics-btn" class="ghost-btn-sm" type="button">Refresh metrics</button>
+      </footer>
     </details>
 
     <details class="panel" open>
       <summary class="slots-header">
         <h3>Precision</h3>
-        <button id="precision-btn" class="ghost-btn-sm" type="button" onclick="event.stopPropagation()">run</button>
       </summary>
       <div id="precision-list" class="precision-list">
         <div class="precision-row">
@@ -196,11 +204,14 @@
           <span class="precision-label">recycled = baseline</span>
           <span class="precision-value" id="prec-cross">—</span>
         </div>
-        <p class="precision-hint" id="prec-hint">Click run to check byte-identity. Results are only meaningful on a dedicated server with no prior slot history.</p>
+        <p class="precision-hint" id="prec-hint">Check byte-identity on a dedicated server with no prior slot history.</p>
       </div>
+      <footer class="slots-footer">
+        <button id="precision-btn" class="ghost-btn-sm" type="button">Run precision check</button>
+      </footer>
     </details>
   </aside>
 </div>
-<script src="/static/app.js?v=10"></script>
+<script src="/static/app.js?v=11"></script>
 </body>
 </html>

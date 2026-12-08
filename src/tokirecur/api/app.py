@@ -31,6 +31,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
@@ -407,6 +408,19 @@ def _context_overflow_status(e: Exception) -> int | None:
     compacts and retries on a 413, and gives up on a 500.
     """
     msg = str(e)
+    # httpx's exception message has the HTTP status but omits the
+    # backend's error body. Inspect it without forwarding it to clients.
+    if isinstance(e, httpx.HTTPStatusError) and e.response.status_code in (400, 413):
+        try:
+            payload = e.response.json()
+        except (ValueError, httpx.ResponseNotRead):
+            payload = None
+        detail = payload.get("error") if isinstance(payload, dict) else None
+        if isinstance(detail, dict):
+            if detail.get("type") == "exceed_context_size_error":
+                return 413
+            if isinstance(detail.get("message"), str):
+                msg = detail["message"]
     if (
         "not enough tokens in the context window" in msg
         or "exceeds the context window" in msg
@@ -640,8 +654,9 @@ def _prompt_would_overflow(
         count = len(engine.backend.tokenize(rendered))
     except Exception:
         count = estimate
-    # The template adds a little on top of the text it renders.
-    return count + 64 > ceiling
+    # Leave room for template/tokenizer differences without reserving
+    # half the window on a short-context model.
+    return count >= ceiling or count + min(64, ceiling // 16) > ceiling
 
 
 def _tool_call_parse_failure(e: Exception) -> bool:
@@ -2938,7 +2953,8 @@ def create_app(
                 params=params,
             )
 
-    @app.api_route("/anthropic/api/hello", methods=["GET", "HEAD"])
+    @app.head("/anthropic/api/hello", include_in_schema=False)
+    @app.get("/anthropic/api/hello")
     async def anthropic_hello() -> Response:
         """Anthropic-style connectivity probe.
 

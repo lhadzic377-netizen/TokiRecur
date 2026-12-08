@@ -1,51 +1,19 @@
 #!/usr/bin/env bash
-# Toki Recur curl installer (Linux/macOS) — pipx install from the public repo.
-#
-# The repository is public, so no token is needed. If you set
-# TOKI_REPO_TOKEN (or GITHUB_TOKEN) it is used instead, which only raises
-# the GitHub API rate limit. Never hardcode PATs in scripts or workflow
-# files.
-#
-# Usage:
-#   bash scripts/install-curl.sh
-#
-#   # or fetch it first and run it locally:
-#   curl -sf "https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/scripts/install-curl.sh" \
-#     -o /tmp/toki-install.sh && bash /tmp/toki-install.sh
+# Toki Recur per-user bootstrap (Linux and macOS).
 set -euo pipefail
-
-REPO="lhadzic377-netizen/TokiRecur"
-TOKEN="${TOKI_REPO_TOKEN:-${GITHUB_TOKEN:-}}"
-
-# The embeddings extra pulls torch. Skip it with TOKI_EXTRAS= (CI does).
-EXTRAS="${TOKI_EXTRAS-embeddings}"
-if [[ -z "$EXTRAS" ]]; then
-    SPEC="tokirecur"
-else
-    SPEC="tokirecur[${EXTRAS}]"
+python="${PYTHON:-python3}"
+if ! "$python" -c 'import sys, venv; sys.exit(sys.version_info < (3, 10))' 2>/dev/null; then
+    echo "Python 3.10+ with venv is required. On Debian/Ubuntu install python3 and python3-venv; on macOS install Python from python.org or Homebrew." >&2
+    exit 1
 fi
-
-PIPX=(pipx)
-if ! command -v pipx >/dev/null 2>&1; then
-  echo "pipx not found — installing it to the user site first…"
-  python3 -m pip install --user pipx
-  # The user-site bin dir is often not on PATH in this same shell, so
-  # invoke pipx as a module instead of relying on the fresh shim.
-  PIPX=(python3 -m pipx)
+here="$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" && pwd)"
+if [[ -f "$here/install-user.py" && -f "$here/../pyproject.toml" ]]; then
+    exec "$python" "$here/install-user.py" "$here/.."
 fi
-
-if [[ -z "$TOKEN" ]]; then
-  echo "Installing tokirecur from ${REPO} (public)…"
-  "${PIPX[@]}" install "${SPEC} @ git+https://github.com/${REPO}.git"
-else
-  echo "Installing tokirecur from ${REPO} using the token in TOKI_REPO_TOKEN…"
-  "${PIPX[@]}" install "${SPEC} @ git+https://x-access-token:${TOKEN}@github.com/${REPO}.git"
-fi
-
-echo ""
-echo "Done. Next steps:"
-echo "  toki model install-llama                  # fetch the llama-server binary"
-echo "  toki model pull Qwen/Qwen3-8B-GGUF --name qwen3-8b"
-echo "  toki model use qwen3-8b && toki tui       # first cached chat"
-echo ""
-echo "Reinstall/upgrade: pipx reinstall tokirecur"
+work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
+ref="${TOKI_INSTALL_REF:-main}"
+[[ "$ref" =~ ^[a-zA-Z0-9._/-]+$ ]] || { echo "Invalid TOKI_INSTALL_REF" >&2; exit 1; }
+curl -fLSs --retry 3 "https://codeload.github.com/lhadzic377-netizen/TokiRecur/tar.gz/$ref" -o "$work/source.tar.gz"
+tar -xzf "$work/source.tar.gz" -C "$work" --strip-components=1
+"$python" "$work/scripts/install-user.py" "$work"

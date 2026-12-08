@@ -3,94 +3,128 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Development: Toki Recur Docs</title>
-<meta name="description" content="Repository layout, test suite, and license for Toki Recur.">
-<meta property="og:title" content="Development: Toki Recur Docs">
-<meta property="og:description" content="Repository layout, test suite, and license for Toki Recur.">
+<title>Develop and Test Toki Recur</title>
+<meta name="description" content="Explore the Toki Recur source layout, run the test suite, use the benchmark harness, and find the project’s MIT license.">
+<meta property="og:title" content="Develop and Test Toki Recur">
+<meta property="og:description" content="Explore the Toki Recur source layout, run the test suite, use the benchmark harness, and find the project’s MIT license.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://tokirecur.com/docs/development.html">
 <meta property="og:site_name" content="Toki Recur">
 <meta property="og:image" content="https://tokirecur.com/img/toki-bear.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Development: Toki Recur Docs">
-<meta name="twitter:description" content="Repository layout, test suite, and license for Toki Recur.">
+<meta name="twitter:title" content="Develop and Test Toki Recur">
+<meta name="twitter:description" content="Explore the Toki Recur source layout, run the test suite, use the benchmark harness, and find the project’s MIT license.">
 <meta name="twitter:image" content="https://tokirecur.com/img/toki-bear.jpg">
 <link rel="canonical" href="https://tokirecur.com/docs/development.html">
-<meta name="theme-color" content="#08090b">
+<meta name="theme-color" content="#101110">
 <link rel="icon" href="/favicon.png" type="image/png" sizes="any">
+<link rel="preload" href="/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/fonts.css">
+<link rel="stylesheet" href="/theme.css">
 <link rel="stylesheet" href="/docs/docs.css">
-<noscript><style>.reveal { opacity: 1 !important; transform: none !important; }</style></noscript>
-<script src="/head.js"></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar">
   <nav aria-label="Main navigation">
-    <a class="brand" href="/" aria-label="Toki Recur home"><img class="logo" src="/img/logo.webp" alt="" width="36" height="36"> Toki Recur</a>
+    <a class="brand" href="/" aria-label="Toki Recur home"><img class="logo" src="/img/logo.webp" alt="" width="28" height="28"><span>toki <span class="wordmark-accent">recur</span></span></a>
     <div class="links">
-      <a href="/">Home</a>
-      <a href="/docs/" class="active" aria-current="page">Docs</a>
-      <a href="https://github.com/lhadzic377-netizen/TokiRecur" target="_blank" rel="noopener">GitHub</a>
+      <a href="/docs/">Docs</a>
+      <a class="github" href="https://github.com/lhadzic377-netizen/TokiRecur">GitHub</a>
     </div>
   </nav>
 </header>
 
 <div class="layout">
-  <aside class="sidebar" aria-label="Documentation">
-    <div class="doc-title">Documentation</div>
-    <a href="/docs/">Overview</a>
-    <a href="/docs/install">Install</a>
-    <a href="/docs/quickstart">Quick start</a>
-    <a href="/docs/commands">Command reference</a>
-    <a href="/docs/interfaces">Launcher &amp; shells</a>
-    <a href="/docs/architecture">Architecture</a>
-    <a href="/docs/api">API reference</a>
-    <a href="/docs/benchmark">Benchmark</a>
-    <a href="/docs/deploy">Production deploy</a>
-    <a href="/docs/development" class="active" aria-current="page">Development</a>
-  </aside>
+  <nav class="sidebar" aria-label="Documentation">
+    <button class="docs-menu" type="button" aria-controls="docs-links" hidden>Browse docs<span aria-hidden="true"></span></button>
+    <div class="sidebar-links" id="docs-links">
+      <p class="sidebar-label">Get started</p>
+      <a href="/docs/">Overview</a>
+      <a href="/docs/install">Install</a>
+      <a href="/docs/quickstart">Quick start</a>
+      <p class="sidebar-label">Reference</p>
+      <a href="/docs/commands">Command reference</a>
+      <a href="/docs/interfaces">Launcher &amp; shells</a>
+      <a href="/docs/architecture">Architecture</a>
+      <a href="/docs/api">API reference</a>
+      <p class="sidebar-label">Project</p>
+      <a href="/docs/benchmark">Benchmark</a>
+      <a href="/docs/deploy">Production deploy</a>
+      <a href="/docs/development" aria-current="page">Development</a>
+    </div>
+  </nav>
 
   <main class="doc" id="main" tabindex="-1">
-    <h1 class="reveal">Development</h1>
+    <div class="doc-intro">
+    <nav class="breadcrumbs" aria-label="Breadcrumb">
+      <ol itemscope itemtype="https://schema.org/BreadcrumbList">
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><a itemprop="item" href="/"><span itemprop="name">Home</span></a><meta itemprop="position" content="1"></li>
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><a itemprop="item" href="/docs/"><span itemprop="name">Docs</span></a><meta itemprop="position" content="2"></li>
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><span itemprop="name" aria-current="page">Development</span><meta itemprop="position" content="3"></li>
+      </ol>
+    </nav>
+    <h1>Development</h1>
+    <p class="doc-lead">The Toki Recur Python package lives in <code>src/tokirecur/</code>. Use the <a href="#tests">test instructions</a> for local changes and the <a href="/docs/benchmark">benchmark guide</a> to measure prefix reuse.</p>
+    </div>
+    <nav class="doc-toc" aria-label="On this page">
+      <p>On this page</p>
+      <ol>
+        <li><a href="#repository-layout">Repository layout</a></li>
+        <li><a href="#tests">Tests</a></li>
+        <li><a href="#benchmark-harness">Benchmark harness</a></li>
+        <li><a href="#website-build">Build the public website</a></li>
+        <li><a href="#license">License</a></li>
+      </ol>
+    </nav>
+    <div class="doc-body">
 
-    <h2>Repository layout</h2>
-    <pre class="reveal"><code>tokirecur/
-├── src/tokirecur/
-│   ├── core/        # The 5-step algorithm, recycling engine
-│   ├── index/       # BruteForce + HNSW index, SQLite metadata
-│   ├── backend/     # llama-server HTTP adapter (slot routing on upstream endpoints)
-│   ├── cache/       # in-memory slot pool; blob/tree modules are dormant
-│   ├── api/         # FastAPI: OpenAI + Anthropic + admin endpoints
-│   ├── bench/       # The benchmark CLI (toki bench)
-│   └── cli/         # `toki` admin CLI
-├── patches/         # Historical patch for older llama.cpp
-├── docker/          # ROCm Dockerfile + docker-compose
-├── scripts/         # installers, site build, llama.cpp helpers
-├── tests/           # unit, integration, benchmarks
-└── benchmark/       # configs, reports, corpus</code></pre>
+    <h2 id="repository-layout">Repository layout</h2>
+    <pre tabindex="0"><code>src/tokirecur/
+  api/         Daemon routes and provider protocol adapters
+  backend/     llama-server HTTP adapter
+  core/        Token-prefix routing and recycling
+  cache/       In-memory slot pool and historical cache formats
+  index/       Prompt metadata and embedding search
+  cli/         toki command entry point
+  ctl/         Stack and model management, client configuration
+  tui/, web/   Terminal and browser interfaces
+  bench/       Benchmark harness
+  dashboard/   Saved benchmark report viewer
+packaging/     Service unit templates and log rotation
+docker/        ROCm image and Compose configuration
+patches/       Historical llama.cpp patch
+site/          Public website source
+scripts/       Build, packaging, and validation scripts
+tests/         Unit and real-backend integration tests</code></pre>
+    <h2 id="tests">Tests</h2>
+    <p>From a checkout on Linux or macOS, create a development environment and run the unit tests without llama-server:</p>
+    <pre tabindex="0"><code>python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[dev]'
+python -m pytest -q tests/unit
+ruff check src tests</code></pre>
+    <p>The <a href="https://github.com/lhadzic377-netizen/TokiRecur/blob/main/.github/workflows/ci.yml">CI workflow</a> covers Python 3.11–3.13 on Linux and 3.13 on macOS, Windows, and Linux ARM64. Separate jobs exercise installers, wheel packaging, the static build, and site accessibility.</p>
+    <p><code>python -m pytest -q tests/integration</code> exercises a real llama-server and model. Point <code>TOKI_TEST_MODEL</code> at a local GGUF and put llama-server on PATH to exercise fixtures that spawn it. Some tests require additional setup; see the <a href="https://github.com/lhadzic377-netizen/TokiRecur/tree/main/tests/integration">integration tests and fixture instructions</a>. Check the skip report before treating a green run as backend coverage.</p>
+    <h2 id="benchmark-harness">Benchmark harness</h2>
+    <p>Use <code>toki bench --output-json report.json</code> with the setup in the <a href="/docs/benchmark">benchmark guide</a>. The JSON records the run for comparison using <code>toki dashboard</code> or the interactive shell's <code>compare</code>. Keep the model, quantization, backend build, context, and workload with any published results.</p>
+    <h2 id="website-build">Build the public website</h2>
+    <pre tabindex="0"><code>python3 scripts/build-site.py --site-url https://tokirecur.com
+python3 scripts/check-site-build.py
+node scripts/check-links.mjs
+python3 scripts/serve-site.py --no-browser</code></pre>
+    <p>Preview at <code>http://127.0.0.1:8903/</code>. The preview resolves clean URLs like production. The <a href="https://github.com/lhadzic377-netizen/TokiRecur/blob/main/site/README.md">website README</a> covers build and deployment details. The accessibility check is <code>node scripts/check-site-a11y.mjs</code> and requires Playwright, Chromium, and axe-core.</p>
+    <h2 id="license">License</h2>
+    <p>Toki Recur is <a href="https://github.com/lhadzic377-netizen/TokiRecur/blob/main/LICENSE">MIT licensed</a>.</p>
 
-    <h2>Tests</h2>
-    <pre><code>pytest tests/unit/ -v        # fast (seconds)
-pytest tests/ -v             # includes integration (needs a live llama-server)</code></pre>
-    <p>1,200+ unit tests cover the recycling engine, the index, the rate limiter, the persistent-slot pool, the dormant .trkv format, the CLI config writers, and the OpenAI-compatible API (chat, completions, and Responses). CI runs the unit tests on Python 3.11 / 3.12 / 3.13 on Linux, and on 3.13 on macOS, Windows and arm64 Linux, every push and PR, and executes the Linux and macOS system installers end-to-end.</p>
-
-    <h2>Benchmark harness</h2>
-    <p>One released measurement: AMD Ryzen AI MAX+ 395, Qwen3.5-9B-Q4_K_M, llama-server 9413. The same run is on the <a href="/docs/benchmark">benchmark page</a>; reuse is in-memory slot routing, so no <code>--slot-save-path</code> is involved.</p>
-    <table tabindex="0">
-      <thead><tr><th>Metric</th><th>Baseline</th><th>Recycled</th><th>Δ</th></tr></thead>
-      <tbody>
-        <tr><td>Total latency (avg)</td><td>2307.8 ms</td><td>2198.1 ms</td><td>+5.0%</td></tr>
-        <tr><td>Time-to-first-token</td><td>353.4 ms</td><td>171.4 ms</td><td>+51.5%</td></tr>
-        <tr><td>Prefill latency</td><td>353.4 ms</td><td>171.4 ms</td><td>+51.5%</td></tr>
-        <tr><td>Prefill tokens/sec</td><td>731.3</td><td>2819.3</td><td>+285.5%</td></tr>
-        <tr><td>Tokens skipped via cache</td><td>0</td><td>2,241</td><td>+2,241</td></tr>
-        <tr><td>Cache hit rate</td><td>0.0%</td><td>90.0%</td><td>+90.0%</td></tr>
-      </tbody>
-    </table>
-
-    <h2>License</h2>
-    <p>MIT.</p>
+    <nav class="doc-next" aria-label="Related documentation">
+      <p>Keep reading</p>
+      <ul>
+        <li><a href="/docs/architecture">KV cache architecture</a></li>
+        <li><a href="/docs/benchmark">KV cache benchmarks</a></li>
+      </ul>
+    </nav>
+    </div>
   </main>
 </div>
 

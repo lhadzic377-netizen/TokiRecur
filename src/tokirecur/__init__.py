@@ -2,7 +2,7 @@
 
 import os
 
-__version__ = "0.3.26"
+__version__ = "0.4.0"
 
 
 def cache_prompt_enabled() -> bool:

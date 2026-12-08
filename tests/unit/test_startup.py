@@ -354,7 +354,8 @@ def test_start_model_fails_fast_with_log_tail(env, monkeypatch):
     assert "out of memory" in msg
 
 
-def test_start_model_writes_effective_ctx(env, monkeypatch):
+@pytest.mark.parametrize("slot_ctx", [16384, 128])
+def test_start_model_writes_effective_ctx(env, monkeypatch, slot_ctx):
     monkeypatch.setattr(ctl, "_available_gb", lambda: 1000.0)
     spec = _spec(env)
     monkeypatch.setattr(ctl, "llama_reachable", lambda s: False)
@@ -369,7 +370,7 @@ def test_start_model_writes_effective_ctx(env, monkeypatch):
             return None
 
     monkeypatch.setattr(ctl.subprocess, "Popen", lambda *a, **k: FakeProc())
-    monkeypatch.setattr(ctl, "_real_slot_ctx", lambda url: 16384)
+    monkeypatch.setattr(ctl, "_real_slot_ctx", lambda url: slot_ctx)
 
     class Probe:
         status_code = 200
@@ -377,4 +378,4 @@ def test_start_model_writes_effective_ctx(env, monkeypatch):
     monkeypatch.setattr(ctl.httpx, "get", lambda url, timeout=2.0: Probe())
     ctl.start_model(spec)
     effective = int((spec.state_dir() / "effective_ctx.txt").read_text())
-    assert effective == 16384
+    assert effective == slot_ctx

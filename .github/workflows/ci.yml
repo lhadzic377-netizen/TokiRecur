@@ -101,175 +101,96 @@ jobs:
         # sync every config, build every launch plan, check every credential -
         # catches it. Runs on all three OSes because the config paths are not
         # the same everywhere.
-        run: pytest tests/integration/test_fresh_install.py -q
+        run: pytest tests/integration/test_fresh_install.py tests/integration/test_hub_pull.py -q
 
-  installer-public:
-    name: Installer (public, no token)
-    runs-on: ubuntu-latest
-    steps:
-      # The repository is public, so the documented install path is anonymous.
-      # This job proves it: no token, no secret, just the public git URL.
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - name: Install from the public repository with no token
-        env:
-          TOKI_EXTRAS: ""
-        run: bash scripts/install-curl.sh
-      - name: Verify the CLI
-        run: |
-          set -e
-          # pipx honours PIPX_BIN_DIR when the machine sets one, so ask
-          # the machine where the binary landed instead of assuming.
-          TOKI="$(command -v toki 2>/dev/null || true)"
-          if [ -z "$TOKI" ]; then
-            TOKI="$(ls "$HOME"/.local/bin/toki /opt/pipx_bin/toki 2>/dev/null | head -1)"
-          fi
-          test -x "$TOKI"
-          "$TOKI" --version
-      - name: The installer must not demand a token
-        run: |
-          set -e
-          ! grep -q "TOKI_INSTALL_TOKEN is required" install.sh
-          ! grep -q "TOKI_REPO_TOKEN is not set" scripts/install-curl.sh
-
-  installer-linux:
-    name: Installer (Linux systemd)
-    runs-on: ubuntu-latest
-    steps:
-      # The one-liner from the README. The token is optional now that the
-      # repository is public: it is passed here only to raise the GitHub API
-      # rate limit while several jobs install at once.
-      - name: One-liner install (curl | sudo bash)
-        env:
-          INSTALL_TOKEN: ${{ github.token }}
-        run: |
-          TOKI_INSTALL_TOKEN="$INSTALL_TOKEN" curl -fsSL \
-            -H "Accept: application/vnd.github.raw" -H "Authorization: Bearer $INSTALL_TOKEN" \
-            "https://x-access-token:$INSTALL_TOKEN@api.github.com/repos/lhadzic377-netizen/TokiRecur/contents/install.sh?ref=main" \
-            | sudo TOKI_INSTALL_TOKEN="$INSTALL_TOKEN" bash
-      - name: Verify artifacts
-        run: |
-          set -e
-          id toki
-          /usr/local/bin/toki --version
-          test -f /opt/toki-recur/venv/bin/toki
-          test -f /etc/systemd/system/toki-recur.service
-          test -f /etc/toki-recur/toki.env
-          test -f /etc/logrotate.d/toki-recur
-          systemctl is-enabled toki-recur.service
-          test -x /var/lib/toki-recur/.local/state/tokirecur/bin/llama-server
-          /var/lib/toki-recur/.local/state/tokirecur/bin/llama-server --version
-      - name: Start the daemon via systemd
-        run: |
-          set -e
-          sudo systemctl start toki-recur.service
-          sleep 3
-          systemctl is-active toki-recur.service
-          journalctl -u toki-recur.service --no-pager -n 20
-      - name: Stop + disable (leave runner clean)
-        run: sudo systemctl stop toki-recur.service && sudo systemctl disable toki-recur.service
-
-  installer-macos:
-    name: Installer (macOS launchd)
-    runs-on: macos-14
-    steps:
-      - name: One-liner install (curl | sudo bash)
-        env:
-          INSTALL_TOKEN: ${{ github.token }}
-        run: |
-          TOKI_INSTALL_TOKEN="$INSTALL_TOKEN" curl -fsSL \
-            -H "Accept: application/vnd.github.raw" -H "Authorization: Bearer $INSTALL_TOKEN" \
-            "https://x-access-token:$INSTALL_TOKEN@api.github.com/repos/lhadzic377-netizen/TokiRecur/contents/install.sh?ref=main" \
-            | sudo TOKI_INSTALL_TOKEN="$INSTALL_TOKEN" bash
-      - name: Verify artifacts
-        run: |
-          set -e
-          id toki
-          /usr/local/bin/toki --version
-          test -f /opt/toki-recur/venv/bin/toki
-          test -f /Library/LaunchDaemons/com.tokirecur.plist
-          test -f /etc/toki-recur/toki.env
-          test -f /etc/toki-recur/toki-serve.sh
-          test -x /var/lib/toki-recur/.local/state/tokirecur/bin/llama-server
-          /var/lib/toki-recur/.local/state/tokirecur/bin/llama-server --version
-          launchctl print system/com.tokirecur | head -3
-      - name: Unload (leave runner clean)
-        run: sudo launchctl bootout system/com.tokirecur || true
-
-  installer-windows:
-    name: Installer (Windows)
-    runs-on: windows-latest
-    steps:
-      # The exact one-liner from the README: irm fetches the contents API
-      # JSON, the base64 payload is decoded and piped into iex. No raw
-      # accept header, no redirects — WebClient/raw-fetch paths proved
-      # unreliable against the raw CDN and .NET redirects.
-      - name: One-liner install (irm | iex)
-        env:
-          INSTALL_TOKEN: ${{ github.token }}
-        shell: pwsh
-        run: |
-          $env:TOKI_INSTALL_TOKEN = "$env:INSTALL_TOKEN"
-          $j=irm -Headers @{Authorization='Bearer '+$env:INSTALL_TOKEN} 'https://api.github.com/repos/lhadzic377-netizen/TokiRecur/contents/install.ps1?ref=main'; iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($j.content)))
-      - name: Verify artifacts
-        shell: pwsh
-        run: |
-          $toki = Join-Path $env:LOCALAPPDATA 'tokirecur\venv\Scripts\toki.exe'
-          Test-Path $toki
-          & $toki --version
-          $bin = Join-Path $env:USERPROFILE '.local\state\tokirecur\bin\llama-server.exe'
-          Test-Path $bin
-          & $bin --version
-
-  installer-cli:
-    name: Installer CLI (${{ matrix.os }})
+  installer-user:
+    name: Per-user installer (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-14, windows-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-14, macos-15-intel, windows-latest, windows-11-arm]
     steps:
       - uses: actions/checkout@v4
-      # The installer needs Python 3.10+. On the Windows runner the
-      # default `python` is the Microsoft Store stub, which sends the
-      # installer down its "install Python for you" path — that path is
-      # not what this job is about. Give it a real interpreter, like the
-      # install.ps1 job does.
       - uses: actions/setup-python@v5
-        if: runner.os == 'Windows'
         with:
           python-version: "3.13"
-      # The clone-and-run path from the README: TOKI_EXTRAS= skips the
-      # embeddings extra (torch) and TOKI_SKIP_LLAMA=1 skips the llama-server
-      # download (covered by the install-llama matrix) so CI stays fast
-      # while still exercising pipx/venv install + PATH detection.
-      - name: Run the installer (CLI only)
+      - name: Fresh install and reinstall (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        env:
+          TOKI_SKIP_LLAMA: "1"  # Real assets are covered in install-llama.
+          TOKI_BASE: ${{ runner.temp }}/toki base
+          TOKI_BIN_DIR: ${{ runner.temp }}/toki path
+          TOKI_STATE_DIR: ${{ runner.temp }}/toki state
+        run: |
+          bash ./install.sh
+          "$TOKI_BASE/bin/toki" --version
+          before=$(cksum < "$TOKI_BASE/bin/toki")
+          if PIP_NO_INDEX=1 bash ./install.sh; then exit 1; fi
+          test "$before" = "$(cksum < "$TOKI_BASE/bin/toki")"
+          bash ./install.sh
+          "$TOKI_BIN_DIR/toki" --version
+      - name: Fresh install and reinstall (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TOKI_SKIP_LLAMA: "1"
+          TOKI_BASE: ${{ runner.temp }}\toki base
+          TOKI_STATE_DIR: ${{ runner.temp }}\toki state
+        run: |
+          & .\install.ps1
+          $toki = Join-Path $env:TOKI_BASE 'bin\toki.cmd'
+          & $toki --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $before = (Get-FileHash -LiteralPath $toki).Hash
+          $env:PIP_NO_INDEX = '1'
+          $failed = $false
+          try { & .\install.ps1 } catch { $failed = $true } finally { Remove-Item Env:PIP_NO_INDEX }
+          if (-not $failed -or (Get-FileHash -LiteralPath $toki).Hash -ne $before) {
+            throw 'Failed update did not preserve the launcher'
+          }
+          & .\install.bat
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $toki --version
+          exit $LASTEXITCODE
+
+  installer-managed:
+    name: Managed installer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-14]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install managed service from checkout
+        env:
+          INSTALL_TOKEN: ${{ github.token }}
+        run: sudo TOKI_INSTALL_TOKEN="$INSTALL_TOKEN" bash ./install.sh
+      - name: Verify artifacts and service
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            TOKI_EXTRAS= TOKI_SKIP_LLAMA=1 cmd //c install.bat
+          id toki
+          /usr/local/bin/toki --version
+          test -f /etc/toki-recur/toki.env
+          /var/lib/toki-recur/.local/state/tokirecur/bin/llama-server --version
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            systemctl is-enabled toki-recur.service
+            sudo systemctl start toki-recur.service
+            systemctl is-active toki-recur.service
           else
-            TOKI_EXTRAS= TOKI_SKIP_LLAMA=1 ./install.sh
+            sudo launchctl print system/com.tokirecur
           fi
-      - name: Verify the toki CLI
+      - name: Stop managed service
+        if: always()
         shell: bash
         run: |
-          set -e
-          # The CLI lands wherever the installer put it: pipx honours
-          # PIPX_BIN_DIR when the machine sets one, and the Windows
-          # installer uses its own venv. Ask the machine, do not guess.
-          TOKI="$(command -v toki 2>/dev/null || true)"
-          if [ -z "$TOKI" ]; then
-            if [ "$RUNNER_OS" = "Windows" ]; then
-              TOKI="$(ls "$LOCALAPPDATA"/tokirecur/venv/Scripts/toki.exe 2>/dev/null | head -1)"
-            else
-              TOKI="$(ls "$HOME"/.local/bin/toki /opt/pipx_bin/toki 2>/dev/null | head -1)"
-            fi
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo systemctl disable --now toki-recur.service || true
+          else
+            sudo launchctl bootout system/com.tokirecur || true
           fi
-          test -x "$TOKI"
-          "$TOKI" --version
 
   install-llama:
     name: install-llama (${{ matrix.os }} / ${{ matrix.backend }})
@@ -296,7 +217,11 @@ jobs:
             backend: cpu
           - os: macos-14
             backend: cpu
+          - os: macos-15-intel
+            backend: cpu
           - os: windows-latest
+            backend: cpu
+          - os: windows-11-arm
             backend: cpu
     steps:
       - uses: actions/checkout@v4

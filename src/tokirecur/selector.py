@@ -561,9 +561,14 @@ def run() -> int:
     that cannot host a full-screen app. If Textual cannot be imported,
     the plain menu is used automatically.
     """
-    if os.environ.get("TOKI_CLI") == "1":
+    from .tui._terminal import terminal_profile
+
+    profile = terminal_profile()
+    if profile.reason:
         from .clilauncher import run_cli_launcher
 
+        if profile.reason != "TOKI_CLI=1":
+            console.print(f"Full-screen launcher unavailable: {profile.reason}.")
         return run_cli_launcher()
     try:
         from .tui.launcher import run as launcher_run

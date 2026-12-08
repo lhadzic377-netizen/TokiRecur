@@ -53,34 +53,45 @@ These numbers are for interpreting the ratio, not a benchmark: a 2B model at 1.4
 
 ## Quick start
 
-Clone and run the installer — cross-platform, no token needed. MIT licensed, public repo.
+Install Toki and a compatible llama-server for your user. The installer needs Python 3.10+
+and does not start services, download weights, or modify client configs.
+
+Linux / macOS (Bash):
 
 ```bash
-git clone https://github.com/lhadzic377-netizen/TokiRecur.git
-cd TokiRecur
-./install.sh          # Windows: install.bat
+(installer=$(mktemp) && trap 'rm -f -- "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/scripts/install-curl.sh -o "$installer" && bash "$installer")
 ```
 
-Both install the `toki` CLI with pipx (auto-installed if missing, venv fallback). The embeddings extra is included by default; skip it with `TOKI_EXTRAS= ./install.sh`. Without pipx:
+Windows (PowerShell):
 
-```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e .[embeddings]
+```powershell
+& ([scriptblock]::Create((Invoke-RestMethod -ErrorAction Stop 'https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/install.ps1')))
 ```
 
-Then fetch a backend, a model, and start it:
+From a checkout, run `./install.sh` or `.\install.ps1`. Set `TOKI_SKIP_LLAMA=1`
+to install only the CLI, `TOKI_EXTRAS=embeddings` to opt in to embeddings, or
+`TOKI_INSTALL_REF` to choose a source tag or commit for a remote install.
+Use the full executable path printed by the installer if `toki` is not on PATH.
+Then pick a model and start it:
 
 ```bash
-toki model install-llama                        # auto-detect ROCm/CUDA/SYCL/Vulkan/Metal/CPU
-toki model pull Qwen/Qwen3-4B-GGUF --name qwen3-4b
-toki model use qwen3-4b                         # boots llama-server + daemon, wires CLI clients
+toki model pull Qwen/Qwen3-0.6B-GGUF --name qwen3-small --use
 toki tui                                       # full-screen chat (or `toki web` for the browser UI)
-toki model remove qwen3-4b                     # --purge deletes weights; --force overrides the active-model guard
 ```
 
-Nothing is installed or started at install time: `toki model use <name>` is the explicit way to bring a model up. `toki up --model <path>` is the single-model equivalent for a raw GGUF without a registry entry. `toki serve` is only the API daemon (default `127.0.0.1:8787`) and proxies to an already-running `llama-server`.
+No model is started at install time. `toki model use <name>` or `model pull --use`
+starts the model stack. `toki up --model <path>` is the single-model equivalent
+for a raw GGUF without a registry entry. `toki serve` starts only the API daemon
+and proxies to an already-running `llama-server`.
 
-On 8–16 GB machines, `toki model use` reduces context so the KV cache fits beside the weights. The effective context is written to the model's state dir and becomes the single source of truth: the API advertises exactly that number, clamps `max_tokens` to it, and refuses to over-allocate. The floor is 512 tokens.
+For a reproducible download, pass `toki model pull OWNER/REPO --revision TAG_OR_COMMIT`.
+Toki prints the resolved commit and downloads only the files it needs. If a transfer
+is interrupted, retry with the same name, file and commit to resume. Sign in with
+`hf auth login` for gated models after the model owner grants access. If you use
+`--endpoint` or `HF_ENDPOINT` to select a mirror, Toki does not send your Hub token
+to that mirror.
+
+On 8–16 GB machines, `toki model use` can reduce context so the KV cache fits beside the weights. Use the measured per-slot context, which can be below the planner's 512-token floor. An overlong chat prompt can return HTTP 413 with `context_length_exceeded`.
 
 `toki model pull` also looks for the DSpine adapter that belongs to the target. It is not a model: the adapter reads Qwen3.8-27B's hidden states and cannot answer a prompt on its own, so it is registered as a **selectable mode** of its one target. Pulling the adapter repository directly does the same when the target is already installed; without it, the pull says which base model to fetch first. A mode is a second GGUF that changes how the base runs — today a DSpine/DFlash2 draft (`--spec-draft-model`) or a LoRA (`--lora`). The launcher's settings pane (`s`) lists `base model (no adapter)` and every installed adapter; picking one writes the mode and restarts the stack, picking the base clears it. An adapter GGUF dropped beside the model is offered in that dropdown before it is registered, so a file from the authors is plug and play. `toki model adapter add|list|use|remove` manages modes from the CLI.
 

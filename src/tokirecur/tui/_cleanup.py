@@ -23,6 +23,8 @@ import os
 import signal
 import sys
 
+from ._terminal import prepare_windows_input, restore_windows_modes, windows_modes
+
 # All escape sequences we write on cleanup. Order matters: cursor-on
 # before SGR-reset so the user sees a visible caret; alt-screen-leave
 # LAST so we don't redraw onto a screen that the terminal is about to
@@ -45,7 +47,7 @@ _RESET_SEQ = (
 
 _installed = False
 _original_termios = None
-_original_windows_mode: tuple[int, int] | None = None
+_original_windows_mode: tuple[tuple[int, int], ...] | None = None
 
 
 def _stdout_fileno() -> int | None:
@@ -63,7 +65,10 @@ def _stdout_fileno() -> int | None:
     if fileno >= 0:
         return fileno
     try:
-        original = sys.__stdout__.fileno()
+        stream = sys.__stdout__
+        if stream is None:
+            return None
+        original = stream.fileno()
     except (OSError, ValueError, AttributeError):
         return None
     return original if original >= 0 else None
@@ -84,14 +89,8 @@ def _snapshot_terminal_state(fileno: int) -> None:
         return
     if os.name == "nt":
         try:
-            import ctypes
-            from ctypes import wintypes
-            k32 = ctypes.windll.kernel32
-            handle = k32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
-            mode = wintypes.DWORD()
-            if k32.GetConsoleMode(handle, ctypes.byref(mode)):
-                _original_windows_mode = (handle.value, int(mode.value))
-        except Exception:
+            _original_windows_mode = windows_modes()
+        except OSError:
             _original_windows_mode = None
 
 
@@ -110,24 +109,41 @@ def restore_now() -> None:
         except (OSError, ValueError, termios.error):
             pass
 
-    if os.name == "nt" and _original_windows_mode is not None:
-        try:
-            import ctypes
-            handle_val, mode = _original_windows_mode
-            ctypes.windll.kernel32.SetConsoleMode(ctypes.c_void_p(handle_val), mode)
-        except Exception:
-            pass
-
     try:
-        sys.stdout.write("".join(_RESET_SEQ))
-        sys.stdout.flush()
+        out = sys.stdout
+        try:
+            if out.fileno() == -1:
+                out = sys.__stdout__
+        except (OSError, ValueError, AttributeError):
+            pass
+        if out is not None:
+            out.write("".join(_RESET_SEQ))
+            out.flush()
     except (OSError, ValueError, AttributeError):
         pass
+    finally:
+        if os.name == "nt" and _original_windows_mode:
+            try:
+                restore_windows_modes(_original_windows_mode)
+            except OSError:
+                pass
+
+
+def finish() -> None:
+    """Restore once before starting a child client or reopening the TUI."""
+    global _installed
+    if _installed:
+        try:
+            restore_now()
+        finally:
+            atexit.unregister(restore_now)
+            _installed = False
 
 
 def _on_signal(signum: int, frame: object) -> None:
     """POSIX signal handler: clean up and re-raise the default."""
-    restore_now()
+    if _installed:
+        restore_now()
     try:
         signal.signal(signum, signal.SIG_DFL)
         os.kill(os.getpid(), signum)
@@ -174,3 +190,5 @@ def install() -> None:
     atexit.register(restore_now)
     _install_signal_handlers()
     _installed = True
+    if _original_windows_mode:
+        prepare_windows_input(_original_windows_mode)

@@ -139,94 +139,58 @@ def _read_u16(fh) -> int:
     return value
 
 
-def read_split_info(path: Path | str) -> SplitInfo | None:
-    """Read a GGUF's split bookkeeping, or None when it is not a split.
+def _read_header(fh, size: int) -> SplitInfo | None:
+    if fh.read(4) != _MAGIC:
+        raise SplitInfoError("not a GGUF")
+    version, _tensor_count, kv_count = struct.unpack("<IQQ", fh.read(20))
+    if version not in (2, 3):
+        raise SplitInfoError("unsupported GGUF version or byte order")
+    if kv_count > (size - 24) // 13:
+        raise SplitInfoError("invalid metadata count")
+    total = index = tensors = None
+    for _ in range(kv_count):
+        key = _read_string(fh)
+        (vtype,) = struct.unpack("<I", fh.read(4))
+        if key == "split.count" and vtype == _UINT16:
+            total = _read_u16(fh)
+        elif key == "split.no" and vtype == _UINT16:
+            index = _read_u16(fh)
+        elif key == "split.tensors.count" and vtype in (_UINT32, _INT32):
+            (tensors,) = struct.unpack("<i" if vtype == _INT32 else "<I", fh.read(4))
+        elif key in {"split.count", "split.no", "split.tensors.count"}:
+            raise SplitInfoError("invalid split metadata type")
+        else:
+            _skip_value(fh, vtype, size)
+        if fh.tell() > size:
+            raise SplitInfoError("truncated metadata")
+    if total is None and index is None and tensors is None:
+        return None
+    if total is None or index is None or not 0 <= index < total:
+        raise SplitInfoError("invalid split count or index")
+    return SplitInfo(count=total, index=index, tensors_count=tensors or 0)
 
-    Only the header is read, so this costs a few kilobytes however large
-    the model file is.
-    """
+
+def read_split_info(path: Path | str, *, strict: bool = False) -> SplitInfo | None:
+    """Read GGUF metadata without loading weights, optionally rejecting malformed headers."""
     try:
         with open(path, "rb") as fh:
-            if fh.read(4) != _MAGIC:
-                return None
-            version = struct.unpack("<I", fh.read(4))[0]
-            count_fmt = "<I" if version < 3 else "<Q"
-            fh.read(struct.calcsize(count_fmt))  # tensor_count
-            raw = fh.read(struct.calcsize(count_fmt))
-            if len(raw) != struct.calcsize(count_fmt):
-                return None
-            (kv_count,) = struct.unpack(count_fmt, raw)
             size = fh.seek(0, 2)
             fh.seek(0)
-            fh.read(4 + 4)
-            fh.read(struct.calcsize(count_fmt) * 2)
-            total = index = tensors = None
-            for _ in range(kv_count):
-                key = _read_string(fh)
-                raw = fh.read(4)
-                if len(raw) != 4:
-                    return None
-                (vtype,) = struct.unpack("<I", raw)
-                if key == "split.count" and vtype == _UINT16:
-                    total = _read_u16(fh)
-                elif key == "split.no" and vtype == _UINT16:
-                    index = _read_u16(fh)
-                elif key == "split.tensors.count" and vtype in (_UINT32, _INT32):
-                    raw = fh.read(4)
-                    if len(raw) == 4:
-                        tensors = struct.unpack("<i" if vtype == _INT32 else "<I", raw)[0]
-                else:
-                    _skip_value(fh, vtype, size)
-            if total is None or index is None:
-                return None
-            return SplitInfo(
-                count=total, index=index, tensors_count=tensors or 0,
-            )
-    except (OSError, struct.error, SplitInfoError):
+            return _read_header(fh, size)
+    except (OSError, struct.error, SplitInfoError) as exc:
+        if strict:
+            if isinstance(exc, OSError):
+                raise
+            raise SplitInfoError("invalid or truncated GGUF metadata") from exc
         return None
 
 
 def read_split_info_bytes(data: bytes) -> SplitInfo | None:
-    """Read split bookkeeping out of a GGUF header held in memory.
-
-    Used for a remote file: a range request for the first few tens of
-    kilobytes is enough to see the header, and the header says which
-    part of a split the file is — which is how a part published under a
-    different name is still recognised as part of the split.
-    """
+    """Read shard metadata from a bounded remote prefix, if it fits."""
     import io
 
-    fh = io.BytesIO(data)
     try:
-        if fh.read(4) != _MAGIC:
-            return None
-        version = struct.unpack("<I", fh.read(4))[0]
-        count_fmt = "<I" if version < 3 else "<Q"
-        fh.read(struct.calcsize(count_fmt))  # tensor_count
-        raw = fh.read(struct.calcsize(count_fmt))
-        if len(raw) != struct.calcsize(count_fmt):
-            return None
-        (kv_count,) = struct.unpack(count_fmt, raw)
-        total = index = tensors = None
-        for _ in range(kv_count):
-            key = _read_string(fh)
-            raw = fh.read(4)
-            if len(raw) != 4:
-                return None
-            (vtype,) = struct.unpack("<I", raw)
-            if key == "split.count" and vtype == _UINT16:
-                total = _read_u16(fh)
-            elif key == "split.no" and vtype == _UINT16:
-                index = _read_u16(fh)
-            elif key == "split.tensors.count" and vtype in (_UINT32, _INT32):
-                raw = fh.read(4)
-                if len(raw) == 4:
-                    tensors = struct.unpack("<i" if vtype == _INT32 else "<I", raw)[0]
-            else:
-                _skip_value(fh, vtype, len(data))
-        if total is None or index is None:
-            return None
-        return SplitInfo(count=total, index=index, tensors_count=tensors or 0)
+        return _read_header(io.BytesIO(data), len(data))
     except (struct.error, SplitInfoError):
         return None
 

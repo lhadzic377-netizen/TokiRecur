@@ -1073,31 +1073,40 @@ def test_save_registry_roundtrip_preserves_raw(seeded_env):
 @pytest.fixture
 def hf(env, monkeypatch):
     """Fake huggingface_hub: no network, downloads land under tmp_path."""
+    import struct
     from types import SimpleNamespace
 
     import huggingface_hub
 
-    calls = {"files": [], "downloads": [], "sizes": {}}
+    calls = {"files": [], "downloads": [], "sizes": {}, "commit": "a" * 40}
 
-    def fake_list(self, repo_id, **kw):
-        calls["files"].append(repo_id)
-        return list(calls["repo_files"])
+    def fake_info(self, repo_id, *, revision=None, files_metadata=False):
+        assert files_metadata
+        calls["files"].append((repo_id, revision, self.endpoint, self.token))
+        return SimpleNamespace(sha=calls["commit"], siblings=[
+            SimpleNamespace(rfilename=f, size=calls["sizes"].get(f))
+            for f in calls["repo_files"]
+        ])
 
-    def fake_download(repo_id, *, allow_patterns=None, local_dir=None,
-                      resume_download=True):
-        calls["downloads"].append(
-            (repo_id, allow_patterns, str(local_dir), os.environ.get("HF_ENDPOINT")))
-        return local_dir
+    def fake_download(repo_id, filename, *, local_dir, endpoint, revision, token=None):
+        calls["downloads"].append((repo_id, filename, str(local_dir), endpoint, revision, token))
+        path = Path(local_dir) / filename
+        path.parent.mkdir(parents=True, exist_ok=True)
+        parts = ctl._gguf_split_siblings(filename)
+        entries = b""
+        count = 0
+        if parts:
+            count = 2
+            for key, value in (("split.no", parts.index(filename)), ("split.count", len(parts))):
+                entries += struct.pack("<Q", len(key)) + key.encode() + struct.pack("<IH", 2, value)
+        with path.open("wb") as out:
+            out.write(struct.pack("<4sIQQ", b"GGUF", 3, 0, count) + entries)
+            if filename in calls["sizes"]:
+                out.truncate(calls["sizes"][filename])
+        return str(path)
 
-    def fake_sizes(self, repo_id, *, paths=None, **kw):
-        if getattr(self, "sizes_fail", False):
-            raise OSError("sizes unavailable")
-        return [SimpleNamespace(path=p, size=calls["sizes"].get(p))
-                for p in paths]
-
-    monkeypatch.setattr(huggingface_hub.HfApi, "list_repo_files", fake_list)
-    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_download)
-    monkeypatch.setattr(huggingface_hub.HfApi, "get_paths_info", fake_sizes)
+    monkeypatch.setattr(huggingface_hub.HfApi, "model_info", fake_info)
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", fake_download)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: env))
     calls["repo_files"] = ["README.md", "model-Q4_K_M.gguf"]
     return calls
@@ -1114,21 +1123,7 @@ def test_pull_model_registers_entry(env, hf):
     assert str(env / "models" / "mymodel" / "model-Q4_K_M.gguf") == spec.gguf
     # persisted and visible to the launcher/list
     assert ctl.get_model("mymodel").name == "mymodel"
-    assert hf["downloads"][0][1] == ["*model-Q4_K_M.gguf"]
-
-
-def test_pull_split_link_does_not_shadow_model_name(env, hf, monkeypatch):
-    """Regression: the linked-parts report loop used ``for name in linked``,
-    rebinding the model slug to a split-part filename. The entry was then
-    registered under e.g. 'model-00006-of-00006.gguf' instead of --name."""
-    monkeypatch.setattr(
-        ctl, "_resolve_split_gaps",
-        lambda *a, **k: ["model-00006-of-00006.gguf"],
-    )
-    spec = ctl.pull_model("acme/Split-GGUF", "splitmodel", ctx_size=4096)
-    assert spec.name == "splitmodel"
-    assert ctl.get_model("splitmodel").name == "splitmodel"
-    assert "00006" not in spec.name
+    assert hf["downloads"][0][1] == "model-Q4_K_M.gguf"
 
 
 def test_pull_model_auto_ctx_caps_at_model_max(env, hf, monkeypatch):
@@ -1338,11 +1333,14 @@ def test_model_max_ctx_yarn_without_orig_ctx_falls_back_to_trained(env, monkeypa
     assert ctl._model_max_ctx(spec) == 524288
 
 
-def test_pull_model_endpoint_sets_hf_env(env, hf):
+def test_pull_model_passes_endpoint_and_commit_without_mutating_env(env, hf, monkeypatch):
+    monkeypatch.setenv("HF_ENDPOINT", "https://other.example")
+    monkeypatch.setenv("HF_TOKEN", "test-secret")
     ctl.pull_model("acme/My-Model-GGUF", "mirrored",
-                   endpoint="http://localhost:8090")
-    assert hf["downloads"][0][3] == "http://localhost:8090"
-    assert os.environ.get("HF_ENDPOINT") is None  # restored afterwards
+                   endpoint="http://localhost:8090", revision="v1")
+    assert hf["files"] == [("acme/My-Model-GGUF", "v1", "http://localhost:8090", False)]
+    assert hf["downloads"][0][3:] == ("http://localhost:8090", "a" * 40, False)
+    assert os.environ["HF_ENDPOINT"] == "https://other.example"
 
 
 def test_pull_model_file_choice(env, hf):
@@ -1369,11 +1367,8 @@ def test_pull_model_choose_file_callback(env, hf):
     ]]
 
 
-def test_pull_model_choose_file_sizes_best_effort(env, hf, monkeypatch):
-    import huggingface_hub
-
+def test_pull_model_chooser_accepts_unknown_file_sizes(env, hf):
     hf["repo_files"] = ["a-Q4_K_M.gguf", "b-Q8_0.gguf"]
-    monkeypatch.setattr(huggingface_hub.HfApi, "get_paths_info", _boom_sizes)
     picked = []
 
     def pick(files):
@@ -1382,10 +1377,6 @@ def test_pull_model_choose_file_sizes_best_effort(env, hf, monkeypatch):
 
     ctl.pull_model("acme/Repo", "nosizes", choose_file=pick)
     assert picked == [[("a-Q4_K_M.gguf", None), ("b-Q8_0.gguf", None)]]
-
-
-def _boom_sizes(self, repo_id, *, paths=None, **kw):
-    raise OSError("sizes unavailable")
 
 
 def test_pull_model_choose_file_bad_result(env, hf):
@@ -1421,7 +1412,7 @@ def test_gguf_split_siblings_none_for_non_split():
     assert ctl._gguf_split_siblings("model-00001-of-00003.bin") is None
 
 
-def test_expand_gguf_patterns_includes_all_siblings(env, hf):
+def test_pull_downloads_all_exact_siblings(env, hf):
     """Picking one shard of a split must pull every sibling — otherwise
     llama-server fails to load the model with
     'failed to open GGUF file ... (No such file or directory)'."""
@@ -1430,26 +1421,8 @@ def test_expand_gguf_patterns_includes_all_siblings(env, hf):
         "UD-Q4_K_M/Qwen3.5-122B-A10B-UD-Q4_K_M-00002-of-00003.gguf",
         "UD-Q4_K_M/Qwen3.5-122B-A10B-UD-Q4_K_M-00003-of-00003.gguf",
     ]
-    hf["sizes"] = {
-        "UD-Q4_K_M/Qwen3.5-122B-A10B-UD-Q4_K_M-00001-of-00003.gguf": 10_000_000,
-        "UD-Q4_K_M/Qwen3.5-122B-A10B-UD-Q4_K_M-00002-of-00003.gguf": 50_000_000_000,
-        "UD-Q4_K_M/Qwen3.5-122B-A10B-UD-Q4_K_M-00003-of-00003.gguf": 26_000_000_000,
-    }
-    # Caller picks the small first part — that's what users currently do.
-    picked = []
-    def pick(files):
-        picked.append(list(files))
-        return "UD-Q4_K_M/Qwen3.5-122B-A10B-UD-Q4_K_M-00001-of-00003.gguf"
-
-    ctl.pull_model("unsloth/Qwen3.5-122B-A10B-MTP-GGUF", "qwen122", choose_file=pick)
-
-    # All three patterns must have been requested from huggingface_hub.
-    patterns = hf["downloads"][0][1]
-    assert patterns == [
-        "*UD-Q4_K_M/Qwen3.5-122B-A10B-UD-Q4_K_M-00001-of-00003.gguf",
-        "*UD-Q4_K_M/Qwen3.5-122B-A10B-UD-Q4_K_M-00002-of-00003.gguf",
-        "*UD-Q4_K_M/Qwen3.5-122B-A10B-UD-Q4_K_M-00003-of-00003.gguf",
-    ]
+    ctl.pull_model("unsloth/Qwen3.5-122B-A10B-MTP-GGUF", "qwen122", file=hf["repo_files"][1])
+    assert [row[1] for row in hf["downloads"]] == hf["repo_files"]
     # gguf points at the first part (the entry-point llama-server loads),
     # not some random middle shard.
     spec = ctl.get_model("qwen122")
@@ -1500,7 +1473,7 @@ def test_pull_model_name_derived_from_repo(env, hf):
 
 
 def test_pull_model_name_slugified(env, hf):
-    spec = ctl.pull_model("Acme/My Model_GGUF", "Bad Name!")
+    spec = ctl.pull_model("Acme/My_Model_GGUF", "Bad Name!")
     assert spec.name == "bad-name"
 
 
@@ -1510,7 +1483,7 @@ def test_pull_model_name_uppercase_ok(env, hf):
 
 
 def test_pull_model_underivable_name(env, hf):
-    with pytest.raises(ValueError, match="cannot derive"):
+    with pytest.raises(ValueError, match="invalid repository"):
         ctl.pull_model("!!!")
 
 
@@ -1530,8 +1503,8 @@ def test_pull_model_network_error(env, hf, monkeypatch):
     def boom(self, repo_id, **kw):
         raise OSError("connection refused")
 
-    monkeypatch.setattr(huggingface_hub.HfApi, "list_repo_files", boom)
-    with pytest.raises(RuntimeError, match="cannot reach"):
+    monkeypatch.setattr(huggingface_hub.HfApi, "model_info", boom)
+    with pytest.raises(RuntimeError, match="check the network"):
         ctl.pull_model("acme/Down", "downed")
 
 
@@ -3098,41 +3071,11 @@ def test_normalize_model_ids_skips_already_short_ids(env, tmp_path):
     assert normalize_model_ids() == []
 
 
-def test_pull_model_sets_short_model_id(env, monkeypatch, tmp_path):
-    """toki model pull now uses the GGUF filename stem as model_id
-    (e.g. 'qwen3.5-0.8b-q4_k_m') instead of the full HF repo path."""
-    from types import SimpleNamespace
-
-    import huggingface_hub as hfh
-
-    from tokirecur import ctl
-
-    api = SimpleNamespace(
-        list_repo_files=lambda repo: ["Qwen3.5-0.8B-Q4_K_M.gguf"],
-    )
-    monkeypatch.setattr(hfh, "HfApi", lambda endpoint=None: api)
-    monkeypatch.setattr(hfh, "snapshot_download", lambda *a, **kw: None)
-    monkeypatch.setattr(ctl, "_auto_ctx_size",
-                        lambda *a, **kw: 32768)
-    monkeypatch.setattr(ctl, "next_free_ports",
-                        lambda specs: (29901, 29902))
-    monkeypatch.setattr(ctl, "pull_defaults",
-                        lambda specs: ("/b/llama-server", {}))
-    monkeypatch.setattr(ctl, "_gguf_sizes", lambda api, r, c: {})
-
-    reg = env / "models.yaml"
-    reg.write_text(yaml.safe_dump({"models": []}))
-    monkeypatch.setattr(ctl, "DEFAULT_REGISTRY", reg)
-
-    spec = ctl.pull_model("unsloth/Qwen3.5-0.8B-GGUF", name="qwen3.5-0.8b",
-                          registry=reg)
+def test_pull_model_sets_short_model_id(env, hf):
+    hf["repo_files"] = ["Qwen3.5-0.8B-Q4_K_M.gguf"]
+    spec = ctl.pull_model("unsloth/Qwen3.5-0.8B-GGUF", name="qwen3.5-0.8b")
     assert spec.model_id == "qwen3.5-0.8b-q4_k_m"
     assert spec.name == "qwen3.5-0.8b"
-    # And the full repo id is NOT in the registry.
-    assert "/" not in spec.model_id
-
-
-# ── 0.2.17: automatic config sync (sync_only / heal / fault isolation) ──
 
 
 def test_use_model_sync_only_never_touches_stack(env, monkeypatch):
@@ -3935,19 +3878,12 @@ def test_best_projector_is_preferred_over_smaller_quants():
     assert ctl._pick_mmproj(["model.gguf"]) is None
 
 
-def test_pull_downloads_the_projector_with_the_model():
-    # The bug this pins: only the chosen GGUF was allow-listed, so a pulled
-    # vision model registered with no projector and answered blind.
-    patterns = ctl._expand_gguf_patterns("Qwen3-VL-2B-Instruct-Q4_K_M.gguf", "mmproj-F16.gguf")
-    assert "*mmproj-F16.gguf" in patterns
-    assert "*Qwen3-VL-2B-Instruct-Q4_K_M.gguf" in patterns
-    # Without a projector nothing extra is fetched.
-    assert ctl._expand_gguf_patterns("model.gguf") == ["*model.gguf"]
-    # Split models still pull every sibling plus the projector.
-    split = ctl._expand_gguf_patterns(
-        "Q4_K_M/M-00001-of-00003.gguf", "mmproj-F16.gguf"
-    )
-    assert len(split) == 4
+def test_pull_downloads_the_projector_with_the_model(env, hf):
+    hf["repo_files"] = ["model-Q4_K_M.gguf", "mmproj-F16.gguf", "mmproj-F32.gguf"]
+    spec = ctl.pull_model("acme/Vision", "vision")
+    assert [row[1] for row in hf["downloads"]] == ["model-Q4_K_M.gguf", "mmproj-F16.gguf"]
+    assert Path(spec.mmproj).is_file()
+    assert ctl.get_model("vision").mmproj == spec.mmproj
 
 
 def test_pull_rejects_a_projector_as_the_model_file():
@@ -4481,59 +4417,12 @@ def test_openclaw_repair_leaves_a_valid_config_alone(
     assert cfg["agents"]["ownership"] == "explicit"
 
 
-def test_snapshot_download_kwargs_follow_the_installed_huggingface(monkeypatch):
-    """huggingface_hub 1.x removed ``resume_download``.
-
-    Passing it there raises TypeError, which broke `toki model pull` on
-    every fresh install.
-    """
-    import huggingface_hub
-
-    def new_style(repo_id, *, allow_patterns=None, local_dir=None,
-                  endpoint=None):
-        return local_dir
-
-    monkeypatch.setattr(huggingface_hub, "snapshot_download", new_style)
-    monkeypatch.setattr(huggingface_hub, "__version__", "1.24.0")
-    assert ctl._snapshot_download_kwargs() == {}
-
-    def old_style(repo_id, *, allow_patterns=None, local_dir=None,
-                  resume_download=True):
-        return local_dir
-
-    monkeypatch.setattr(huggingface_hub, "snapshot_download", old_style)
-    monkeypatch.setattr(huggingface_hub, "__version__", "0.24.0")
-    assert ctl._snapshot_download_kwargs() == {"resume_download": True}
-
-    # 2.x still accepts the argument but ignores it (and warns).
-    monkeypatch.setattr(huggingface_hub, "snapshot_download", old_style)
-    monkeypatch.setattr(huggingface_hub, "__version__", "2.4.0")
-    assert ctl._snapshot_download_kwargs() == {}
-
-
-def test_pull_model_works_with_a_huggingface_that_dropped_resume(env, monkeypatch):
-    """The pull must not send a kwarg the installed hub does not take."""
-    import huggingface_hub
-
-    seen: dict = {}
-
-    def fake_download(repo_id, *, allow_patterns=None, local_dir=None,
-                      endpoint=None):
-        seen.update(repo_id=repo_id, allow_patterns=allow_patterns,
-                    local_dir=local_dir)
-        return local_dir
-
-    monkeypatch.setattr(huggingface_hub, "snapshot_download", fake_download)
-    monkeypatch.setattr(
-        huggingface_hub.HfApi, "list_repo_files",
-        lambda self, repo_id, **kw: ["README.md", "model-Q4_K_M.gguf"],
-    )
-    monkeypatch.setattr(
-        huggingface_hub.HfApi, "get_paths_info",
-        lambda self, repo_id, *, paths=None, **kw: [],
-    )
-    monkeypatch.setattr(Path, "home", classmethod(lambda cls: env))
-
-    spec = ctl.pull_model("acme/My-Model-GGUF", "mymodel")
-    assert spec.name == "mymodel"
-    assert seen["repo_id"] == "acme/My-Model-GGUF"
+def test_pull_reuses_completed_revision_and_refuses_changes(env, hf):
+    first = ctl.pull_model("acme/My-Model-GGUF", "mymodel")
+    second = ctl.pull_model("acme/My-Model-GGUF", "mymodel")
+    assert first.raw == second.raw
+    assert len(hf["downloads"]) == 1
+    hf["commit"] = "b" * 40
+    with pytest.raises(ValueError, match="different source"):
+        ctl.pull_model("acme/My-Model-GGUF", "mymodel")
+    assert len(hf["downloads"]) == 1

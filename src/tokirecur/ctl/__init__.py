@@ -70,10 +70,16 @@ from ..draft import (
     looks_like_dspine_adapter,
 )
 from ..ggufmeta import GgufRope, read_gguf_meta
-from ..ggufsplit import (
-    expected_part_names,
-    read_split_info,
-    read_split_info_bytes,
+from ..ggufsplit import expected_part_names
+from ..model_hub import (
+    artifact_path,
+    check_gguf,
+    download_artifact,
+    hub_options,
+    hub_problem,
+    local_artifact,
+    remote_split_header,
+    repository_files,
 )
 
 logger = logging.getLogger(__name__)
@@ -95,9 +101,10 @@ def _writable_dir(parent: Path, name: str) -> Path:
             p.mkdir(parents=True, exist_ok=True)
             # Probe write access — mkdir(exist_ok=True) is a no-op when
             # the dir already exists, which silently masks perm errors.
-            probe = p / ".toki-write-probe"
-            probe.write_text("", encoding="utf-8")
-            probe.unlink()
+            from tempfile import TemporaryFile
+
+            with TemporaryFile(dir=p):
+                pass
             return p
         except OSError:
             return None
@@ -409,6 +416,7 @@ class ModelSpec:
     # downloaded can still be found: the repository has it, and a blind
     # model answers every picture as though it had been shown none.
     repo: str = ""
+    hub_commit: str = ""
     # Path to a multimodal projector (mmproj) GGUF for vision models. Held as
     # its own field rather than an `--mmproj <path>` entry in `extra_args`
     # because each extra_arg is passed to llama-server as a single argv token:
@@ -635,14 +643,10 @@ def model_file_missing(spec: ModelSpec) -> bool:
 
 
 def _ensure_registry() -> Path:
-    DEFAULT_REGISTRY.parent.mkdir(parents=True, exist_ok=True)
     if not DEFAULT_REGISTRY.exists():
-        # Fresh installs start with zero preloaded models — the user
-        # explicitly installs one via `toki model pull` / `toki up`.
-        _atomic_write_text(
-            DEFAULT_REGISTRY,
-            yaml.safe_dump({"models": []}, sort_keys=False),
-        )
+        with _flock(DEFAULT_REGISTRY):
+            if not DEFAULT_REGISTRY.exists():
+                _atomic_write_text(DEFAULT_REGISTRY, "models: []\n")
     return DEFAULT_REGISTRY
 
 
@@ -1214,52 +1218,40 @@ def _check_draft(spec: ModelSpec) -> None:
 def load_registry(path: Path | None = None) -> list[ModelSpec]:
     """Load the model registry, creating the default file on first run.
 
-    Caches the parsed result per-registry-path for the lifetime of the
-    process. Call :func:`invalidate_registry_cache` after any mutation
-    (the writers do this) so subsequent reads see the change.
+    Cache only the current file version, including when another toki process
+    replaces it.
     """
     reg = _ensure_registry() if path is None else path
     cache_key = str(reg)
+    try:
+        st = reg.stat()
+        stamp = (st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+    except FileNotFoundError:
+        return []
     cached = _REGISTRY_CACHE.get(cache_key)
-    if cached is not None:
-        return list(cached)  # hand back a copy so callers can't mutate
+    if cached is not None and cached[0] == stamp:
+        return list(cached[1])
     data = _load_registry_yaml(reg)
     specs: list[ModelSpec] = []
     for m in data.get("models", []):
         specs.append(_build_spec(m))
-    _REGISTRY_CACHE[cache_key] = list(specs)
+    _REGISTRY_CACHE[cache_key] = stamp, list(specs)
     return specs
 
 
 def _load_registry_yaml(reg: Path) -> dict[str, Any]:
-    """Read + parse the registry YAML, falling back to defaults if missing.
-
-    A corrupt YAML (hand-edit, disk full, editor crash) previously
-    bubbled ``YAMLError`` and left the launcher in a crash loop until
-    the user hand-deleted the file. Now the corrupt file is backed up
-    to ``.bak-corrupt.<ts>`` and an empty registry is returned so the
-    next ``ensure`` path rebuilds ``DEFAULT_MODELS``.
-    """
-    if not reg.exists():
-        reg = _ensure_registry()
+    """Do not replace the registry when a reader encounters malformed data."""
     try:
-        return yaml.safe_load(reg.read_text(encoding="utf-8")) or {}
-    except (yaml.YAMLError, UnicodeDecodeError, OSError) as e:
-        try:
-            bak = reg.with_name(f"{reg.name}.bak-corrupt.{int(time.time())}")
-            shutil.copy2(reg, bak)
-            logger.warning("registry %s corrupt (%s) — backed up to %s", reg, e, bak)
-        except OSError:
-            pass
-        try:
-            reg.unlink()
-        except OSError:
-            pass
-        reg = _ensure_registry()
-        try:
-            return yaml.safe_load(reg.read_text(encoding="utf-8")) or {}
-        except (yaml.YAMLError, UnicodeDecodeError, OSError):
-            return {}
+        data = yaml.safe_load(reg.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (yaml.YAMLError, UnicodeDecodeError):
+        raise ValueError(f"invalid registry at {reg}; fix its YAML before retrying") from None
+    if data is None:
+        return {}
+    if not isinstance(data, dict) or not isinstance(data.get("models", []), list):
+        raise ValueError(f"invalid registry at {reg}; expected a 'models' list")
+    return data
 
 
 def _build_spec(m: dict[str, Any]) -> ModelSpec:
@@ -1296,10 +1288,7 @@ def merged_sampling(spec: ModelSpec) -> dict[str, Any]:
     return merged
 
 
-# Process-wide registry cache: {registry_path_str -> [ModelSpec]}.
-# Invalidated by save_registry / pull_model / update_spec_field /
-# backfill_binary_env. Skipped when a custom `path` is supplied.
-_REGISTRY_CACHE: dict[str, list[ModelSpec]] = {}
+_REGISTRY_CACHE: dict[str, tuple[tuple[int, int, int, int], list[ModelSpec]]] = {}
 
 
 def invalidate_registry_cache(path: Path | None = None) -> None:
@@ -1527,43 +1516,34 @@ def _atomic_write_text(path: Path, text: str, *, mode: int | None = None) -> Non
     a sibling temp file in the same directory and ``os.replace``-ing
     it onto the target makes the swap atomic on POSIX filesystems.
     """
+    from tempfile import NamedTemporaryFile
+
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    if mode is not None:
-        tmp.chmod(mode)
-    os.replace(tmp, path)
-
-
-# POSIX-only advisory lock for read-modify-write on the registry.
-# Atomic rename alone prevents torn files but not lost updates: two
-# processes can both read the file, both edit in-memory, both rename
-# back, and the later writer silently clobbers the earlier change.
-# ``fcntl.flock`` is BSD/Linux/macOS — Windows would need a different
-# mechanism; the safe-on-other-platforms path is just no locking.
-try:
-    import fcntl  # type: ignore[import-not-found]
-    _HAS_FLOCK = True
-except ImportError:
-    fcntl = None  # type: ignore[assignment]
-    _HAS_FLOCK = False
+    with NamedTemporaryFile(
+        mode="w", encoding="utf-8", prefix=f".{path.name}.", suffix=".tmp",
+        dir=path.parent, delete=False,
+    ) as handle:
+        tmp = Path(handle.name)
+        try:
+            handle.write(text)
+            handle.close()
+            if mode is not None:
+                tmp.chmod(mode)
+            for attempt in range(6):
+                try:
+                    tmp.replace(path)
+                    break
+                except PermissionError:
+                    if os.name != "nt" or attempt == 5:
+                        raise
+                    # A concurrent Windows reader may briefly deny delete sharing.
+                    time.sleep(0.02)
+        finally:
+            tmp.unlink(missing_ok=True)
 
 
 class _flock:
-    """Context manager that acquires an exclusive ``fcntl`` lock on a
-    lockfile adjacent to ``path``.
-
-    No-op when ``fcntl`` is unavailable (Windows). The lockfile lives
-    in the same directory as the target so concurrent processes
-    editing the same registry contend on a single inode.
-
-    Contention is resolved by waiting (LOCK_EX blocks) up to
-    ``timeout`` seconds; on timeout the acquisition FAILS LOUDLY
-    (``RuntimeError``) instead of silently continuing — two writers
-    proceeding unlocked would lose one edit to the atomic-rename
-    race, and silence hides exactly the kind of corruption this
-    lock exists to prevent.
-    """
+    """Exclusive, bounded OS lock on a stable sibling file."""
 
     def __init__(self, path: Path, timeout: float = 10.0) -> None:
         self.path = path
@@ -1571,57 +1551,69 @@ class _flock:
         self._fd: int | None = None
 
     def __enter__(self) -> _flock:
-        if not _HAS_FLOCK:
-            return self
-        import time as _time
+        import errno
+
         lock_path = self.path.with_name(self.path.name + ".lock")
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
-        deadline = _time.monotonic() + self.timeout
-        while True:
-            try:
-                # Non-blocking acquire inside a retry loop so we can
-                # bound total wait and surface contention clearly.
-                fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return self
-            except OSError:
-                if _time.monotonic() >= deadline:
-                    os.close(self._fd)
-                    self._fd = None
-                    raise RuntimeError(
-                        f"registry {self.path} is locked by another "
-                        f"toki process (waited {self.timeout:.0f}s). "
-                        f"If no other toki is running, remove "
-                        f"{lock_path} and retry."
-                    ) from None
-                _time.sleep(0.1)
+        fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o644)
+        deadline = time.monotonic() + self.timeout
+        try:
+            while True:
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+
+                        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)  # type: ignore[attr-defined]
+                    else:
+                        import fcntl
+
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self._fd = fd
+                    return self
+                except OSError as exc:
+                    if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                        raise
+                    if time.monotonic() >= deadline:
+                        raise RuntimeError(
+                            f"{self.path} is locked by another toki process "
+                            f"({lock_path}); wait for it to finish and retry."
+                        ) from None
+                    time.sleep(0.05)
+        finally:
+            if self._fd is None:
+                os.close(fd)
 
     def __exit__(self, *exc) -> None:
         if self._fd is not None:
-            try:
-                fcntl.flock(self._fd, fcntl.LOCK_UN)
-            except OSError:
-                pass
             os.close(self._fd)
             self._fd = None
 
 
 def save_registry(specs: list[ModelSpec], path: Path | None = None) -> Path:
-    """Persist the model registry, preserving every original key.
-
-    Holds an exclusive ``fcntl`` lock on a sibling lockfile so two
-    concurrent writers can't lose each other's changes. The lock is
-    a no-op on platforms without ``fcntl`` (Windows); atomic-rename
-    still prevents torn files in that case.
-    """
+    """Replace the entire registry. Use read-modify-write under lock for edits."""
     reg = path or DEFAULT_REGISTRY
     with _flock(reg):
-        _atomic_write_text(
-            reg,
-            yaml.safe_dump({"models": [s.raw for s in specs]}, sort_keys=False),
-        )
-    invalidate_registry_cache(reg)
+        _write_registry(reg, specs)
     return reg
+
+
+def _write_registry(reg: Path, specs: list[ModelSpec]) -> None:
+    _atomic_write_text(reg, yaml.safe_dump({"models": [s.raw for s in specs]}, sort_keys=False))
+    invalidate_registry_cache(reg)
+
+
+def _commit_repairs(reg: Path, before: list[ModelSpec], after: list[ModelSpec]) -> set[str]:
+    """Apply computed repairs only to entries that didn't change while we were probing."""
+    original = {s.name: s.raw for s in before}
+    proposed = {s.name: s for s in after if s.raw != original.get(s.name)}
+    if not proposed:
+        return set()
+    with _flock(reg):
+        current = load_registry(reg)
+        applied = {s.name for s in current if s.name in proposed and s.raw == original[s.name]}
+        if applied:
+            _write_registry(reg, [proposed[s.name] if s.name in applied else s for s in current])
+    return applied
 
 
 def set_binary(name: str, binary: str, path: Path | None = None,
@@ -1634,23 +1626,23 @@ def set_binary(name: str, binary: str, path: Path | None = None,
     (existing keys win on conflict — callers supply only what they
     want to add or override).
     """
-    specs = load_registry(path)
-    match = next((s for s in specs if s.name == name), None)
-    if match is None:
-        if not specs:
-            raise KeyError(
-                f"no models installed — pull one first "
-                f"(`toki model pull <hf-repo> --name {name}`)"
-            )
-        raise KeyError(f"model '{name}' not in registry")
-    raw = dict(match.raw)
-    raw["binary"] = binary
-    if env:
-        merged = dict(raw.get("env") or {})
-        merged.update(env)
-        raw["env"] = merged
-    updated = ModelSpec(raw=raw, **raw)
-    save_registry([updated if s.name == name else s for s in specs], path)
+    reg = path or DEFAULT_REGISTRY
+    with _flock(reg):
+        specs = load_registry(reg)
+        match = next((s for s in specs if s.name == name), None)
+        if match is None:
+            if not specs:
+                raise KeyError(
+                    f"no models installed — pull one first "
+                    f"(`toki model pull <hf-repo> --name {name}`)"
+                )
+            raise KeyError(f"model '{name}' not in registry")
+        raw = dict(match.raw)
+        raw["binary"] = binary
+        if env:
+            raw["env"] = {**(raw.get("env") or {}), **env}
+        updated = _build_spec(raw)
+        _write_registry(reg, [updated if s.name == name else s for s in specs])
     return updated
 
 
@@ -1999,13 +1991,6 @@ def recommend_quant(files: list[str]) -> str:
     return files[0]
 
 
-def _gguf_sizes(api: Any, repo_id: str, files: list[str]) -> dict[str, int]:
-    """Real file sizes from the hub (best-effort; {} on any failure)."""
-    try:
-        infos = api.get_paths_info(repo_id, paths=files)
-    except Exception:
-        return {}
-    return {i.path: i.size for i in infos if getattr(i, "size", None)}
 
 
 _GGUF_SPLIT_RE = re.compile(
@@ -2083,157 +2068,6 @@ def _pick_mmproj(files: list[str]) -> str | None:
     return sorted(candidates, key=rank)[0] if candidates else None
 
 
-def _snapshot_download_kwargs() -> dict[str, Any]:
-    """The extra kwargs this huggingface_hub understands.
-
-    ``resume_download`` is gone in huggingface_hub 1.x and later -
-    resuming is the only behaviour now, the argument is deprecated and
-    ignored, and passing it raises TypeError on the versions that
-    dropped it. That broke ``toki model pull`` outright on a fresh
-    install. The 0.x hubs need it (they default to restarting an
-    interrupted pull from zero), so it is passed only there.
-    """
-    import inspect
-
-    try:
-        import huggingface_hub
-        from huggingface_hub import snapshot_download
-    except ImportError:
-        return {}
-
-    version = str(getattr(huggingface_hub, "__version__", "0"))
-    try:
-        major = int(version.split(".")[0])
-    except ValueError:
-        major = 0
-    if major >= 1:
-        return {}
-
-    try:
-        params = inspect.signature(snapshot_download).parameters
-    except (TypeError, ValueError):
-        return {}
-    return {"resume_download": True} if "resume_download" in params else {}
-
-
-def _expand_gguf_patterns(filename: str, mmproj: str | None = None) -> list[str]:
-    """``allow_patterns`` for huggingface_hub covering ``filename`` and, if
-    it is part of a multi-file GGUF split, every sibling part as well.
-
-    Hugging Face splits (the ``-NNNN-of-NNNN.gguf`` convention used by
-    llama.cpp) require *every* part on disk: llama-server loads part 1,
-    dereferences parts 2..N, and fails with
-    ``failed to open GGUF file ... (No such file or directory)`` if any
-    is missing. We therefore download all siblings, not just the one the
-    user picked.
-
-    ``mmproj`` is the multimodal projector for a vision model and is fetched
-    in the same pass for the reason in :func:`_pick_mmproj`.
-    """
-    patterns: list[str] = []
-    siblings = _gguf_split_siblings(filename)
-    if siblings is None:
-        patterns.append(f"*{filename}")
-    else:
-        patterns.extend(f"*{p}" for p in siblings)
-    if mmproj:
-        patterns.append(f"*{mmproj}")
-    return patterns
-
-
-def _remote_split_header(repo_id: str, path: str, endpoint: str | None = None) -> Any:
-    """Read a remote GGUF's split header with a small range request.
-
-    The header names the part a file is (``split.no`` / ``split.count``),
-    which is how a split part published under a different filename is
-    still recognised as a part. Only the first 64 KB are fetched.
-    """
-    try:
-        from huggingface_hub import hf_hub_url
-
-        url = hf_hub_url(repo_id, path, endpoint=endpoint)
-        with httpx.Client(follow_redirects=True, timeout=30.0) as client:
-            r = client.get(url, headers={"Range": "bytes=0-65535"})
-            if r.status_code not in (200, 206):
-                return None
-            return read_split_info_bytes(r.content)
-    except Exception:
-        return None
-
-
-def _resolve_split_gaps(
-    repo_id: str,
-    files: list[str],
-    first_part: str,
-    local_dir: Path,
-    endpoint: str | None = None,
-) -> list[str]:
-    """Fetch and link split parts the repository publishes under other names.
-
-    Some repos break the naming convention. DeepSeek-V4.1-Flash-1017-GSQ-RCO-Coder
-    publishes five parts named ``-of-00006`` and puts the sixth — the
-    110 GB Engram table — in the repository root under a different name.
-    llama.cpp still looks for ``-00006-of-00006.gguf`` and refuses to
-    start when it is absent.
-
-    The part still says what it is: its own header carries
-    ``split.count = 6`` and ``split.no = 5``. So the missing part is
-    found by reading the header of every other GGUF in the repository
-    (a 64 KB range request each), not by guessing from filenames. It is
-    then linked under the name llama.cpp expects.
-
-    Returns the names that were linked, for the caller's report.
-    """
-    linked: list[str] = []
-    local_first = local_dir / first_part
-    info = read_split_info(local_first)
-    if info is None or info.count <= 1:
-        return linked
-    expected = expected_part_names(local_first, info)
-    missing = [n for n in expected if not (local_dir / n).exists()]
-    if not missing:
-        return linked
-
-    # The repository's own file list, minus the parts already on disk.
-    wanted = {Path(n).name for n in missing}
-    published = [
-        f for f in files
-        if f.endswith(".gguf") and Path(f).name not in wanted
-    ]
-    for candidate in published:
-        remote = _remote_split_header(repo_id, candidate, endpoint)
-        if remote is None or remote.count != info.count:
-            continue
-        target_name = expected[remote.index] if remote.index < len(expected) else None
-        if target_name is None:
-            continue
-        target = local_dir / target_name
-        if target.exists():
-            continue
-        # Download the part, then link it under the expected name.
-        try:
-            from huggingface_hub import hf_hub_download
-
-            fetched = hf_hub_download(
-                repo_id, candidate, local_dir=str(local_dir),
-                endpoint=endpoint,
-            )
-        except Exception:
-            continue
-        fetched_path = Path(fetched)
-        if fetched_path.resolve() == target.resolve():
-            linked.append(target_name)
-            continue
-        try:
-            if target.exists() or target.is_symlink():
-                target.unlink()
-            target.symlink_to(Path("..") / Path(fetched_path).name
-                              if fetched_path.parent == local_dir
-                              else fetched_path)
-            linked.append(target_name)
-        except OSError:
-            continue
-    return linked
 
 
 def _auto_ctx_size(gguf: Path, *, parallel: int, kv: str,
@@ -2273,6 +2107,99 @@ def _auto_ctx_size(gguf: Path, *, parallel: int, kv: str,
         draft_n_max=draft.n_max if draft is not None else 0,
     )
     return max(_CTX_FLOOR, _clamp_ctx(placeholder))
+
+
+def _plan_model_files(repo: str, filename: str, files: dict[str, int | None],
+                      endpoint: str, commit: str) -> list[str]:
+    siblings = _gguf_split_siblings(filename)
+    if not siblings:
+        return [filename]
+    missing = {i for i, part in enumerate(siblings) if part not in files}
+    if not missing:
+        return siblings
+
+    # Some repositories publish an auxiliary shard under a different name.
+    # Never substitute an ordinary named shard from another quantization.
+    aliases: dict[int, list[str]] = {i: [] for i in missing}
+    for candidate in sorted(files):
+        if (not candidate.endswith(".gguf") or _is_mmproj(candidate)
+                or _gguf_split_siblings(candidate) or candidate == filename):
+            continue
+        try:
+            info = remote_split_header(repo, candidate, endpoint=endpoint, revision=commit)
+        except (httpx.HTTPError, ValueError):
+            continue
+        if info and info.count == len(siblings) and info.index in aliases:
+            aliases[info.index].append(candidate)
+    for i, matches in aliases.items():
+        if len(matches) != 1:
+            problem = "missing" if not matches else "ambiguous"
+            raise RuntimeError(f"{problem} split part: {siblings[i]} at commit {commit}")
+        siblings[i] = matches[0]
+    return siblings
+
+
+def _download_model_files(repo: str, directory: Path, filename: str,
+                          files: dict[str, int | None], endpoint: str,
+                          commit: str, projector: str | None) -> tuple[Path, str]:
+    import unicodedata
+
+    parts = _plan_model_files(repo, filename, files, endpoint, commit)
+    all_files = [*parts, *([projector] if projector else [])]
+    portable: dict[str, str] = {}
+    for filename_in_repo in all_files:
+        local_artifact(directory, filename_in_repo)
+        components = filename_in_repo.split("/")
+        for count in range(1, len(components) + 1):
+            spelling = "/".join(components[:count])
+            folded = unicodedata.normalize("NFC", spelling).casefold()
+            if portable.setdefault(folded, spelling) != spelling:
+                raise ValueError(f"Model filenames conflict on some filesystems: {spelling!r}")
+        size = files[filename_in_repo]
+        formatted = f"{size:,} bytes" if size is not None else "size unknown"
+        click.echo(f"  {filename_in_repo} ({formatted})")
+
+    def fetch(part: str):
+        target = local_artifact(directory, part)
+        try:
+            download_artifact(repo, part, directory, endpoint=endpoint, revision=commit)
+        except Exception as error:
+            raise RuntimeError(f"could not download {part!r}: {hub_problem(error)}") from None
+        return target, check_gguf(target, files[part])
+
+    first, info = fetch(parts[0])
+    if len(parts) > 1:
+        if not info or info.index != 0 or info.count != len(parts):
+            raise RuntimeError(f"GGUF split header disagrees with the file list: {first.name}")
+        names = expected_part_names(filename, info)
+        if len(names) != len(parts):
+            raise RuntimeError(f"could not resolve llama.cpp split filenames for {filename}")
+        for index, (part, name) in enumerate(zip(parts, names, strict=True)):
+            source, header = (first, info) if index == 0 else fetch(part)
+            if (not header or header.count != info.count or header.index != index
+                    or header.tensors_count != info.tensors_count):
+                raise RuntimeError(f"wrong GGUF split metadata in {part}")
+            target = local_artifact(directory, name)
+            if source != target:
+                if target.exists():
+                    if not source.samefile(target):
+                        raise RuntimeError(f"split alias would replace an existing file: {name}")
+                else:
+                    # Same filesystem, and unlike symlinks this needs no Windows privilege.
+                    os.link(source, target)
+                    click.echo(f"linked {part} as {name}")
+        first = local_artifact(directory, names[0])
+    elif (info and info.count > 1) or _gguf_split_siblings(filename):
+        raise RuntimeError(f"missing or invalid GGUF split metadata: {filename}")
+
+    projector_path = ""
+    if projector:
+        try:
+            projector_path = str(fetch(projector)[0])
+        except (RuntimeError, OSError, ValueError) as error:
+            click.echo(f"warning: projector unavailable ({error}); text chat is still usable.",
+                       err=True)
+    return first, projector_path
 
 
 def _pull_draft(
@@ -2319,9 +2246,7 @@ def _pull_draft(
                 "(pip install huggingface_hub)"
             ) from None
         return {}
-    candidate = find_draft(
-        target_file, quant=quant, api=HfApi(endpoint=endpoint),
-    )
+    candidate = find_draft(target_file, quant=quant, api=HfApi(**hub_options(endpoint)))
     if candidate is None:
         if want:
             raise RuntimeError(
@@ -2342,24 +2267,16 @@ def _pull_draft(
         return {}
 
     try:
-        from huggingface_hub import hf_hub_download
-
-        fetched = hf_hub_download(
-            candidate.repo,
-            candidate.file,
-            local_dir=str(local_dir),
-            endpoint=endpoint,
-        )
+        fetched = download_artifact(candidate.repo, candidate.file, local_dir, endpoint=endpoint)
     except Exception as e:
         if want:
             raise RuntimeError(
                 f"could not fetch the draft model {candidate.repo}"
-                f"/{candidate.file}: {e}"
-            ) from e
-        logger.info("draft fetch failed: %s", e)
+                f"/{candidate.file}: {hub_problem(e)}"
+            ) from None
         click.echo(
-            f"note: could not fetch the draft model {candidate.repo}"
-            f"/{candidate.file} ({e}); the model is registered without it."
+            f"note: could not fetch the draft model ({hub_problem(e)}); "
+            "the model is registered without it."
         )
         return {}
 
@@ -2486,6 +2403,7 @@ def _download_adapter(
     quant: str,
     local_dir: Path,
     endpoint: str | None,
+    revision: str | None = None,
 ) -> tuple[str, str]:
     """Fetch one adapter GGUF from its authors' repository.
 
@@ -2493,17 +2411,21 @@ def _download_adapter(
     the pull points at that repository. Returns ``(repo, local_path)``.
     """
     try:
-        from huggingface_hub import HfApi, hf_hub_download
+        from huggingface_hub import HfApi
     except ImportError:
         raise RuntimeError(
             "huggingface_hub is required to install an adapter "
             "(pip install huggingface_hub)"
         ) from None
-    api = HfApi(endpoint=endpoint)
+    api = HfApi(**hub_options(endpoint))
     try:
-        files = list(api.list_repo_files(repo_id))
+        if revision is not None:
+            revision, resolved = repository_files(repo_id, endpoint=endpoint, revision=revision)
+            files = list(resolved)
+        else:
+            files = list(api.list_repo_files(repo_id))
     except Exception as e:
-        raise RuntimeError(f"cannot reach '{repo_id}' on Hugging Face: {e}") from e
+        raise RuntimeError(f"could not inspect adapter repository: {hub_problem(e)}") from None
     ggufs = [f for f in files if f.endswith(".gguf")]
     from ..draftmatch import _DSPINE_QUANT_FILES
 
@@ -2530,13 +2452,12 @@ def _download_adapter(
             )
     local_dir.mkdir(parents=True, exist_ok=True)
     try:
-        fetched = hf_hub_download(
-            repo_id, chosen, local_dir=str(local_dir), endpoint=endpoint,
-        )
+        fetched = download_artifact(repo_id, chosen, local_dir,
+                                    endpoint=endpoint, revision=revision)
     except Exception as e:
         raise RuntimeError(
-            f"could not fetch the adapter {repo_id}/{chosen}: {e}"
-        ) from e
+            f"could not fetch the adapter {chosen!r}: {hub_problem(e)}"
+        ) from None
     return chosen, fetched
 
 
@@ -2547,6 +2468,7 @@ def install_adapter(
     file: str | None = None,
     quant: str = "Q4_K_M",
     endpoint: str | None = None,
+    revision: str | None = None,
     activate: bool | None = None,
     n_max: int | None = None,
     apply: bool = False,
@@ -2639,7 +2561,7 @@ def install_adapter(
         repo = source
         remote_file, fetched = _download_adapter(
             source, file=file, quant=quant,
-            local_dir=local_dir, endpoint=endpoint,
+            local_dir=local_dir, endpoint=endpoint, revision=revision,
         )
         local = Path(fetched).resolve()
 
@@ -2826,7 +2748,6 @@ def register_local_gguf(
     name = _slugify_name(name or path.stem)
     if any(s.name == name for s in specs):
         raise ValueError(f"model '{name}' already exists in the registry")
-    llama_port, daemon_port = next_free_ports(specs)
     if binary is None:
         binary, _env = pull_defaults(specs)
     if ctx_size is None:
@@ -2841,8 +2762,6 @@ def register_local_gguf(
         "name": name,
         "label": label or path.stem,
         "gguf": str(path),
-        "llama_port": llama_port,
-        "daemon_port": daemon_port,
         "ctx_size": ctx_size,
         "parallel": 2,
         "kv": kv,
@@ -2866,8 +2785,14 @@ def register_local_gguf(
             if memt_weights else []
         ),
     }
-    spec = ModelSpec(raw=raw, **raw)
-    save_registry([*specs, spec], registry)
+    reg = registry or DEFAULT_REGISTRY
+    with _flock(reg):
+        current = load_registry(reg)
+        if any(s.name == name for s in current):
+            raise ValueError(f"model '{name}' already exists in the registry")
+        raw["llama_port"], raw["daemon_port"] = next_free_ports(current)
+        spec = _build_spec(raw)
+        _write_registry(reg, [*current, spec])
     return spec
 
 
@@ -2879,6 +2804,7 @@ def pull_model(
     ctx_size: int | None = None,
     kv: str = "f16",
     endpoint: str | None = None,
+    revision: str | None = None,
     reasoning: str = "auto",
     registry: Path | None = None,
     choose_file: Callable[[list[tuple[str, int | None]]], str] | None = None,
@@ -2886,70 +2812,30 @@ def pull_model(
     draft_quant: str = "Q4_K_M",
     draft_n_max: int | None = None,
 ) -> ModelSpec:
-    """Download a GGUF from Hugging Face (mirror-friendly) and register it.
+    """Download exact GGUF files from one Hub commit, then register the model."""
+    from huggingface_hub.utils import validate_repo_id
 
-    ``name`` defaults to a lowercase slug of the repo's last segment;
-    if that slug is already taken, a ``-2`` suffix is added. ``endpoint``
-    sets the HF mirror base URL (e.g. ``http://localhost:8090``) for this
-    call only; otherwise the standard ``HF_ENDPOINT`` env var is honored
-    by huggingface_hub. When the repo holds several GGUF files, ``file``
-    selects one; otherwise ``choose_file`` is called with the real
-    candidates as ``(filename, size_bytes)`` pairs (sizes fetched from
-    the hub, best-effort); without either, an error listing the
-    candidates is raised. ``ctx_size`` defaults to an auto-picked value
-    that fits this machine and the model (RAM budget + model max ctx);
-    pass an explicit value to override. Binary and env inherit from an
-    existing spec's custom build (e.g. the machine's tuned ROCm
-    llama.cpp) when available; ``reasoning`` selects the thinking-model
-    handling.
+    try:
+        validate_repo_id(repo_id)
+    except ValueError:
+        raise ValueError("invalid repository name; use owner/repository") from None
+    name = _slugify_name(name or repo_id.rsplit("/", 1)[-1])
+    artifact_path(name)
+    reg = registry or DEFAULT_REGISTRY
 
-    ``draft`` controls the speculative-decoding draft: True fetches the
-    DSpine draft that belongs to this target, False skips it, and None
-    (the default) fetches one when the target has one and the installed
-    llama-server can load it. The draft is downloaded from the
-    repository that publishes it — nothing is re-hosted — and
-    registered beside the target, so the stack starts with the drafter
-    already attached. ``draft_n_max`` defaults to the DSpine card's
-    value for the build's backend (15 on CUDA/ROCm/SYCL, 3 on Vulkan).
-    """
-    if not name:
-        name = repo_id.rstrip("/").rsplit("/", 1)[-1]
-    name = _slugify_name(name)
-    if not name:
-        raise ValueError(
-            f"cannot derive a model name from '{repo_id}' — pass --name"
-        )
-    specs = load_registry(registry)
-    if any(s.name == name for s in specs):
-        raise ValueError(f"model '{name}' already exists in the registry")
-
-    # A DSpine repository holds adapters, not targets. Pulling one is a
-    # request to install a mode of the target that is already here; when
-    # the target is not installed there is nothing to attach it to, and
-    # the explanation says which model to pull first.
     if looks_like_dspine_adapter(repo_id):
         from ..draftmatch import adapter_target_family
 
-        target = find_target_for_adapter(specs, repo_id)
+        target = find_target_for_adapter(load_registry(reg), repo_id)
         if target is None:
             family = adapter_target_family(repo_id)
             raise RuntimeError(
-                f"'{repo_id}' is DSpine adapter weights, not a model. It "
-                f"attaches to the {family} target, and no installed model "
-                f"matches that. Pull the target first (for example "
-                f"`toki model pull <owner>/{family}-GGUF`) and run this "
-                f"again; the adapter then becomes a selectable mode of it."
+                f"'{repo_id}' is DSpine adapter weights, not a model. It attaches to "
+                f"the {family} target. Pull the target first, then rerun this command."
             )
-        activate = None if draft is None else bool(draft)
         spec, mode, active = install_adapter(
-            repo_id,
-            model=target.name,
-            file=file,
-            quant=draft_quant,
-            endpoint=endpoint,
-            activate=activate,
-            n_max=draft_n_max,
-            registry=registry,
+            repo_id, model=target.name, file=file, quant=draft_quant, endpoint=endpoint,
+            revision=revision, activate=draft, n_max=draft_n_max, registry=registry,
         )
         click.echo(
             f"installed adapter '{mode.choice_label}' for '{spec.name}'"
@@ -2957,104 +2843,95 @@ def pull_model(
         )
         return spec
 
-    # A projector is not a model. Caught before the hub round-trip so the
-    # error is the same offline as online.
     if file is not None and _is_mmproj(file):
         raise RuntimeError(
-            f"'{file}' is a multimodal projector, not a model — pull the "
+            f"{file!r} is a multimodal projector, not a model — pull the "
             "model's own GGUF and the projector comes with it automatically."
         )
 
+    endpoint = hub_options(endpoint)["endpoint"]
     try:
-        from huggingface_hub import HfApi, snapshot_download
-    except ImportError:
-        raise RuntimeError(
-            "huggingface_hub is required for `toki model pull` "
-            "(pip install huggingface_hub)"
-        ) from None
+        commit, files = repository_files(repo_id, endpoint=endpoint, revision=revision)
+    except Exception as error:
+        raise RuntimeError(f"could not inspect model repository: {hub_problem(error)}") from None
 
-    api = HfApi(endpoint=endpoint)
-    try:
-        files = api.list_repo_files(repo_id)
-    except Exception as e:
-        raise RuntimeError(f"cannot reach '{repo_id}' on Hugging Face: {e}") from e
-    ggufs = [f for f in files if f.endswith(".gguf")]
-    mmproj_file = _pick_mmproj(files)
+    ggufs = sorted(f for f in files if f.endswith(".gguf") and not _is_mmproj(f))
+    candidates = [f for f in ggufs if not (parts := _gguf_split_siblings(f)) or f == parts[0]]
     if file is not None:
         if file not in ggufs:
-            raise RuntimeError(
-                f"no file '{file}' in '{repo_id}'; candidates: "
-                + (", ".join(ggufs) if ggufs else "none")
-            )
-        filename = file
-    elif len(ggufs) == 1:
-        filename = ggufs[0]
-    elif not ggufs:
-        raise RuntimeError(
-            f"'{repo_id}' has no GGUF files — toki needs GGUF, not safetensors. "
-            "Look for a *-GGUF repo (e.g. a bartowski or owao build of the "
-            "same model) and pull that instead."
-        )
+            raise RuntimeError(f"no file {file!r} at this revision; candidates: "
+                               + (", ".join(candidates[:8]) or "none"))
+        filename = (_gguf_split_siblings(file) or [file])[0]
+    elif len(candidates) == 1:
+        filename = candidates[0]
+    elif not candidates:
+        raise RuntimeError(f"'{repo_id}' has no GGUF models; select a repository with GGUF weights.")
+    elif choose_file is not None:
+        filename = choose_file([(f, files[f]) for f in candidates])
+        if filename not in candidates:
+            raise RuntimeError(f"file chooser returned unknown file {filename!r}")
     else:
-        candidates = sorted(f for f in ggufs if not _is_mmproj(f))
-        if choose_file is not None:
-            sizes = _gguf_sizes(api, repo_id, candidates)
-            filename = choose_file([(f, sizes.get(f)) for f in candidates])
-            if filename not in candidates:
-                raise RuntimeError(
-                    f"file chooser returned unknown file '{filename}'"
-                )
-        else:
-            raise RuntimeError(
-                f"'{repo_id}' has several GGUF files; pick one with --file: "
-                + ", ".join(candidates[:8])
-            )
-
-    # A DSpine adapter is not a model. It reads its target's hidden
-    # states and cannot answer a prompt on its own, so pulling one as a
-    # model would register a stack that can never serve. Caught before
-    # the download so nobody waits for 1.26 GB to learn that.
+        raise RuntimeError(f"'{repo_id}' has several GGUF files; pick one with --file: "
+                           + ", ".join(candidates[:8]))
     if looks_like_dspine_adapter(filename):
         raise RuntimeError(dspine_adapter_hint(filename))
 
-    local_dir = Path.home() / "models" / name
-    local_dir.mkdir(parents=True, exist_ok=True)
-    old_endpoint = os.environ.get("HF_ENDPOINT")
-    try:
-        if endpoint:
-            os.environ["HF_ENDPOINT"] = endpoint
-        snapshot_download(
-            repo_id,
-            allow_patterns=_expand_gguf_patterns(filename, mmproj_file),
-            local_dir=str(local_dir),
-            **_snapshot_download_kwargs(),
+    root = Path.home() / "models"
+    # Only pulls targeting the same on-disk name contend during network I/O.
+    with _flock(root / ".toki-locks" / name):
+        return _complete_hub_pull(
+            repo_id, name, filename, files, root / name, commit, endpoint,
+            reg, ctx_size, kv, reasoning, draft, draft_quant, draft_n_max,
         )
-        # A split part published under a different name is still a part:
-        # its own header says so. Find it and link it under the name
-        # llama.cpp looks for, or the model cannot boot.
-        linked = _resolve_split_gaps(
-            repo_id, files, filename, local_dir, endpoint,
-        )
-    except Exception as e:
-        raise RuntimeError(f"download failed: {e}") from e
-    finally:
-        if old_endpoint is None:
-            os.environ.pop("HF_ENDPOINT", None)
-        else:
-            os.environ["HF_ENDPOINT"] = old_endpoint
-    if linked:
-        for part in linked:
-            click.echo(
-                f"linked {Path(part).name} — this repo publishes that split "
-                f"part under another name"
-            )
 
-    # A file named neutrally can still be an adapter; its own header
-    # says what it is. Refuse it before it becomes a registry entry.
-    if draft_needs_dspine(DraftSpec(gguf=str(local_dir / filename))):
+
+def _complete_hub_pull(
+    repo_id: str, name: str, filename: str, files: dict[str, int | None],
+    local_dir: Path, commit: str, endpoint: str, reg: Path, ctx_size: int | None,
+    kv: str, reasoning: str, draft: bool | None, draft_quant: str, draft_n_max: int | None,
+) -> ModelSpec:
+    from hashlib import sha256
+
+    specs = load_registry(reg)
+    existing = next((s for s in specs if s.name == name), None)
+    conflict = f"model '{name}' already exists with a different source; choose another --name"
+    if local_dir.is_symlink() or local_dir.resolve().parent != local_dir.parent.resolve():
+        raise ValueError(f"model directory is a link: {local_dir}")
+    local_dir.mkdir(parents=True, exist_ok=True)
+    marker = local_artifact(local_dir, ".toki-pull.json")
+    source = json.dumps({
+        "repo": repo_id, "file": filename, "commit": commit,
+        "origin": sha256(endpoint.encode()).hexdigest(),
+    }, sort_keys=True)
+    if marker.exists():
+        if marker.read_text(encoding="utf-8") != source:
+            raise ValueError(conflict)
+    elif existing or any(local_dir.iterdir()):
+        raise ValueError(conflict)
+    else:
+        _atomic_write_text(marker, source)
+    if existing:
+        if existing.hub_commit != commit or existing.repo != repo_id:
+            raise ValueError(conflict)
+        first = Path(existing.gguf)
+        try:
+            info = check_gguf(first, files.get(filename))
+            complete = not info or info.count <= 1 or all(
+                Path(part).is_file() for part in expected_part_names(first, info)
+            )
+        except (OSError, RuntimeError):
+            complete = False
+        if complete:
+            click.echo(f"using already installed '{name}' at {commit}")
+            return existing
+
+    click.echo(f"downloading {repo_id} at {commit}:")
+    gguf, mmproj = _download_model_files(
+        repo_id, local_dir, filename, files, endpoint, commit, _pick_mmproj(list(files)),
+    )
+    if draft_needs_dspine(DraftSpec(gguf=str(gguf))):
         raise RuntimeError(dspine_adapter_hint(filename))
 
-    llama_port, daemon_port = next_free_ports(specs)
     binary, env = pull_defaults(specs)
     is_image = any(k in f"{name} {filename}".lower() for k in IMAGE_KEYS)
     if is_image:
@@ -3088,7 +2965,7 @@ def pull_model(
     if ctx_size is None:
         try:
             ctx_size = 0 if is_image else _auto_ctx_size(
-                local_dir / filename, parallel=2, kv=kv,
+                gguf, parallel=2, kv=kv,
                 draft=draft_for_ctx,
             )
         except Exception:
@@ -3099,9 +2976,7 @@ def pull_model(
     raw = {
         "name": name,
         "label": Path(filename).stem,
-        "gguf": str(local_dir / filename),
-        "llama_port": llama_port,
-        "daemon_port": daemon_port,
+        "gguf": str(gguf),
         "ctx_size": ctx_size,
         "parallel": 2,
         "kv": kv,
@@ -3122,25 +2997,25 @@ def pull_model(
         # "the model is blind" is not a state anybody should have to
         # discover by hand.
         "repo": repo_id,
+        "hub_commit": commit,
         # Vision models only accept images when llama-server is given the
         # projector; without this field the stack starts and answers blind.
-        "mmproj": str(local_dir / mmproj_file) if mmproj_file else "",
+        "mmproj": mmproj,
         # The speculative-decoding draft, when this target has one.
         **draft_fields,
     }
-    spec = ModelSpec(raw=raw, **raw)
-    save_registry([*specs, spec], registry)
-    if not mmproj_file:
-        # The repo did not carry a tower. It may still be on this machine,
-        # belonging to another model of the same architecture - and a model
-        # that is blind is a model that answers as though it had seen
-        # nothing, which is the worst kind of wrong. So the family tower
-        # is adopted now, while the person is still here to hear about it.
-        healed = backfill_mmproj(registry=registry)
-        if healed:
-            logger.info(
-                "attached a projector already on this machine: %s", ", ".join(healed)
-            )
+    with _flock(reg):
+        current = load_registry(reg)
+        previous = next((s for s in current if s.name == name), None)
+        if previous is not None and (existing is None or previous.gguf != existing.gguf):
+            raise ValueError(conflict)
+        if previous:
+            # A repair of missing weights preserves settings changed during the download.
+            raw = {**previous.raw, "gguf": str(gguf), "mmproj": mmproj or previous.mmproj}
+        else:
+            raw["llama_port"], raw["daemon_port"] = next_free_ports(current)
+        spec = _build_spec(raw)
+        _write_registry(reg, [s for s in current if s.name != name] + [spec])
     return spec
 
 
@@ -3398,8 +3273,18 @@ def _served_model_ids(base: str) -> set[str]:
     if not isinstance(data, dict):
         return ids
     for row in data.get("data") or []:
-        if isinstance(row, dict) and row.get("id"):
+        if not isinstance(row, dict):
+            continue
+        if row.get("id"):
             ids.add(_normalised_model_name(str(row["id"])))
+        # Recent llama.cpp can return "default" as the ID while listing
+        # the actual GGUF name only in the aliases.
+        aliases = row.get("aliases")
+        if isinstance(aliases, list):
+            ids.update(
+                _normalised_model_name(alias) for alias in aliases
+                if isinstance(alias, str) and alias.casefold() != "default"
+            )
     for row in data.get("models") or []:
         if isinstance(row, dict):
             for key in ("id", "name", "model"):
@@ -3783,7 +3668,7 @@ def _resolve_binary(spec: ModelSpec) -> str:
     return "llama-server"
 
 
-def _effective_ngl(spec: ModelSpec) -> int:
+def _effective_ngl(spec: ModelSpec, binary: str | None = None) -> int:
     """Resolve the -ngl value that ``_llama_args`` will actually pass.
 
     Same precedence as ``_llama_args``: ``extra_args`` pinning wins
@@ -3798,7 +3683,15 @@ def _effective_ngl(spec: ModelSpec) -> int:
                 return int(spec.extra_args[i + 1])
             except ValueError:
                 return 0
-    return _default_ngl()
+    ngl = _default_ngl()
+    if ngl > 0 and binary and "TOKI_NGL" not in os.environ:
+        from ..diagnose import binary_backend
+
+        # A CPU install on a GPU-equipped machine is still usable. Only
+        # explicit offload requests should fail the CPU/GPU mismatch check.
+        if (binary_backend(binary) or "").lower() == "cpu":
+            return 0
+    return ngl
 
 
 def _default_ngl() -> int:
@@ -4296,7 +4189,7 @@ def _llama_args(spec: ModelSpec, ctx_override: int | None = None,
     # Offload to the GPU when one is present. Registry `extra_args` may
     # already pin `-ngl` (or the long form); never duplicate it.
     ngl_pinned = any(a in ("-ngl", "--n-gpu-layers") for a in spec.extra_args)
-    ngl = _default_ngl() if not ngl_pinned else None
+    ngl = _effective_ngl(spec, binary) if not ngl_pinned else None
     if ngl is not None:
         _warn_gpu_offload_without_gpu_binary(binary, ngl)
         args += ["-ngl", str(ngl)]
@@ -4784,6 +4677,7 @@ def start_model(spec: ModelSpec, wait: bool = True) -> None:
             spec.name, spec.ctx_size, max_ctx, spec.ctx_size, max_ctx,
         )
 
+    launched_ctx = None
     if not llama_reachable(spec):
         if not spec.gguf or spec.gguf == "llama-server":
             raise FileNotFoundError(f"model file not found: {spec.gguf}")
@@ -4809,7 +4703,7 @@ def start_model(spec: ModelSpec, wait: bool = True) -> None:
         binary = _resolve_binary(spec)
         _check_gpu_offload_binary_match(
             binary,
-            _effective_ngl(spec),
+            _effective_ngl(spec, binary),
             strict=True,
         )
         log = open(state / "llama.log", "ab")
@@ -4831,9 +4725,7 @@ def start_model(spec: ModelSpec, wait: bool = True) -> None:
         # llama.cpp may have reduced the requested context further to
         # fit memory; the real slot size is the truth clients must use.
         real_ctx = _real_slot_ctx(spec.llama_url)
-        effective = min(real_ctx, ctx) if real_ctx else ctx
-        (state / "effective_ctx.txt").write_text(
-            str(max(_CTX_FLOOR, effective)), encoding="utf-8")
+        launched_ctx = min(real_ctx, ctx) if real_ctx else ctx
 
     # A model whose template understands effort levels gets them as
     # variants, so the pickers and the harnesses can offer a depth. The
@@ -4854,9 +4746,12 @@ def start_model(spec: ModelSpec, wait: bool = True) -> None:
                 spec.name, e,
             )
 
+    if launched_ctx is not None:
+        (state / "effective_ctx.txt").write_text(str(launched_ctx), encoding="utf-8")
+
     if not daemon_reachable(spec):
         _takeover_stale_daemon(spec)
-        effective = _effective_ctx(spec)
+        effective = launched_ctx or _real_slot_ctx(spec.llama_url) or _effective_ctx(spec)
         real_slots = _real_slot_count(spec.llama_url)
         slots = real_slots if real_slots else spec.parallel
         log = open(state / "daemon.log", "ab")
@@ -4982,7 +4877,6 @@ def remove_model(
     Returns a summary ``{"removed": name, "purged_weights": bool,
     "purged_state": bool, "was_active": bool}``.
     """
-    specs = load_registry(registry)
     try:
         spec = get_model(name, registry)
     except KeyError:
@@ -5005,9 +4899,13 @@ def remove_model(
         # With --force the message above already stopped whatever is on
         # the ports; the unreachable llama-server is the user's problem.
 
-    kept = [s for s in specs if s.name != name]
-    save_registry(kept, registry)
-    invalidate_registry_cache()
+    reg = registry or DEFAULT_REGISTRY
+    with _flock(reg):
+        current = load_registry(reg)
+        match = next((s for s in current if s.name == name), None)
+        if not match or match.gguf != spec.gguf:
+            raise RuntimeError(f"'{name}' changed while it was stopping; retry removal")
+        _write_registry(reg, [s for s in current if s.name != name])
 
     purged_weights = False
     purged_state = False
@@ -5177,9 +5075,8 @@ def backfill_binary_env(specs: list[ModelSpec] | None = None) -> list[str]:
             new_specs.append(new_s)
         else:
             new_specs.append(s)
-    if updated:
-        save_registry(new_specs)
-    return updated
+    applied = _commit_repairs(DEFAULT_REGISTRY, specs, new_specs) if updated else set()
+    return [name for name in updated if name in applied]
 
 
 def _repo_of(spec: ModelSpec) -> str:
@@ -5312,24 +5209,24 @@ def _fetch_projector(spec: ModelSpec, repo_id: str) -> str:
         return ""
     gguf = Path(spec.gguf)
     try:
-        from huggingface_hub import HfApi, hf_hub_download
+        from huggingface_hub import HfApi
 
-        files = HfApi().list_repo_files(repo_id)
+        revision = spec.hub_commit or None
+        if revision:
+            revision, resolved = repository_files(repo_id, revision=revision)
+            files = list(resolved)
+        else:
+            files = HfApi(**hub_options()).list_repo_files(repo_id)
         mmproj = _pick_mmproj(files)
         if not mmproj:
             return ""
         local_dir = gguf.parent
         local_dir.mkdir(parents=True, exist_ok=True)
-        path = hf_hub_download(
-            repo_id,
-            filename=mmproj,
-            local_dir=str(local_dir),
-        )
+        path = download_artifact(repo_id, mmproj, local_dir, revision=revision)
         return str(path)
     except Exception as error:
         logger.warning(
-            "could not fetch the projector for %s from %s: %s",
-            spec.name, repo_id, error,
+            "could not fetch the projector for %s: %s", spec.name, hub_problem(error),
         )
         return ""
 
@@ -5383,9 +5280,8 @@ def backfill_mmproj(specs: list[ModelSpec] | None = None,
         new_raw["mmproj"] = found
         new_specs.append(ModelSpec(raw=new_raw, **new_raw))
         updated.append(s.name)
-    if updated:
-        save_registry(new_specs, registry)
-    return updated
+    applied = _commit_repairs(registry or DEFAULT_REGISTRY, specs, new_specs) if updated else set()
+    return [name for name in updated if name in applied]
 
 
 def use_model(

@@ -3,90 +3,121 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Launcher &amp; shells: Toki Recur Docs</title>
-<meta name="description" content="The full-screen launcher, the interactive toki shell, the TUI chat, and the web chat UI.">
-<meta property="og:title" content="Launcher &amp; shells: Toki Recur Docs">
-<meta property="og:description" content="The full-screen launcher, the interactive toki shell, the TUI chat, and the web chat UI.">
+<title>Toki Recur Launcher, Shell, and Chat Interfaces</title>
+<meta name="description" content="Use the Toki Recur terminal launcher, interactive shell, TUI chat, and browser chat. Find commands and keyboard shortcuts for each interface.">
+<meta property="og:title" content="Toki Recur Launcher, Shell, and Chat Interfaces">
+<meta property="og:description" content="Use the Toki Recur terminal launcher, interactive shell, TUI chat, and browser chat. Find commands and keyboard shortcuts for each interface.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://tokirecur.com/docs/interfaces.html">
 <meta property="og:site_name" content="Toki Recur">
 <meta property="og:image" content="https://tokirecur.com/img/toki-bear.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Launcher &amp; shells: Toki Recur Docs">
-<meta name="twitter:description" content="The full-screen launcher, the interactive toki shell, the TUI chat, and the web chat UI.">
+<meta name="twitter:title" content="Toki Recur Launcher, Shell, and Chat Interfaces">
+<meta name="twitter:description" content="Use the Toki Recur terminal launcher, interactive shell, TUI chat, and browser chat. Find commands and keyboard shortcuts for each interface.">
 <meta name="twitter:image" content="https://tokirecur.com/img/toki-bear.jpg">
 <link rel="canonical" href="https://tokirecur.com/docs/interfaces.html">
-<meta name="theme-color" content="#08090b">
+<meta name="theme-color" content="#101110">
 <link rel="icon" href="/favicon.png" type="image/png" sizes="any">
+<link rel="preload" href="/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/fonts.css">
+<link rel="stylesheet" href="/theme.css">
 <link rel="stylesheet" href="/docs/docs.css">
-<noscript><style>.reveal { opacity: 1 !important; transform: none !important; }</style></noscript>
-<script src="/head.js"></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar">
   <nav aria-label="Main navigation">
-    <a class="brand" href="/" aria-label="Toki Recur home"><img class="logo" src="/img/logo.webp" alt="" width="36" height="36"> Toki Recur</a>
+    <a class="brand" href="/" aria-label="Toki Recur home"><img class="logo" src="/img/logo.webp" alt="" width="28" height="28"><span>toki <span class="wordmark-accent">recur</span></span></a>
     <div class="links">
-      <a href="/">Home</a>
-      <a href="/docs/" class="active" aria-current="page">Docs</a>
-      <a href="https://github.com/lhadzic377-netizen/TokiRecur" target="_blank" rel="noopener">GitHub</a>
+      <a href="/docs/">Docs</a>
+      <a class="github" href="https://github.com/lhadzic377-netizen/TokiRecur">GitHub</a>
     </div>
   </nav>
 </header>
 
 <div class="layout">
-  <aside class="sidebar" aria-label="Documentation">
-    <div class="doc-title">Documentation</div>
-    <a href="/docs/">Overview</a>
-    <a href="/docs/install">Install</a>
-    <a href="/docs/quickstart">Quick start</a>
-    <a href="/docs/commands">Command reference</a>
-    <a href="/docs/interfaces" class="active" aria-current="page">Launcher &amp; shells</a>
-    <a href="/docs/architecture">Architecture</a>
-    <a href="/docs/api">API reference</a>
-    <a href="/docs/benchmark">Benchmark</a>
-    <a href="/docs/deploy">Production deploy</a>
-    <a href="/docs/development">Development</a>
-  </aside>
+  <nav class="sidebar" aria-label="Documentation">
+    <button class="docs-menu" type="button" aria-controls="docs-links" hidden>Browse docs<span aria-hidden="true"></span></button>
+    <div class="sidebar-links" id="docs-links">
+      <p class="sidebar-label">Get started</p>
+      <a href="/docs/">Overview</a>
+      <a href="/docs/install">Install</a>
+      <a href="/docs/quickstart">Quick start</a>
+      <p class="sidebar-label">Reference</p>
+      <a href="/docs/commands">Command reference</a>
+      <a href="/docs/interfaces" aria-current="page">Launcher &amp; shells</a>
+      <a href="/docs/architecture">Architecture</a>
+      <a href="/docs/api">API reference</a>
+      <p class="sidebar-label">Project</p>
+      <a href="/docs/benchmark">Benchmark</a>
+      <a href="/docs/deploy">Production deploy</a>
+      <a href="/docs/development">Development</a>
+    </div>
+  </nav>
 
   <main class="doc" id="main" tabindex="-1">
-    <h1 class="reveal">Launcher &amp; shells</h1>
+    <div class="doc-intro">
+    <nav class="breadcrumbs" aria-label="Breadcrumb">
+      <ol itemscope itemtype="https://schema.org/BreadcrumbList">
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><a itemprop="item" href="/"><span itemprop="name">Home</span></a><meta itemprop="position" content="1"></li>
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><a itemprop="item" href="/docs/"><span itemprop="name">Docs</span></a><meta itemprop="position" content="2"></li>
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><span itemprop="name" aria-current="page">Launcher &amp; shells</span><meta itemprop="position" content="3"></li>
+      </ol>
+    </nav>
+    <h1>Launcher and chat interfaces</h1>
+    <p class="doc-lead">Run <code>toki</code> for the terminal launcher, <code>toki interactive</code> for a command shell, <code>toki tui</code> for terminal chat, or <code>toki web</code> for browser chat.</p>
+    </div>
+    <nav class="doc-toc" aria-label="On this page">
+      <p>On this page</p>
+      <ol>
+        <li><a href="#launcher">The launcher</a></li>
+        <li><a href="#interactive-shell">Interactive shell</a></li>
+        <li><a href="#terminal-chat">TUI chat (toki tui)</a></li>
+        <li><a href="#web-chat">Web chat UI (toki web)</a></li>
+        <li><a href="#recording">Appearance and recording</a></li>
+        <li><a href="#dashboard">Benchmark dashboard</a></li>
+      </ol>
+    </nav>
+    <div class="doc-body">
 
-    <h2>The launcher</h2>
-    <p>Bare <code>toki</code> opens an Ollama-style full-screen launcher in a black + yellow design: a letter-spaced yellow <code>TOKI</code> wordmark with tagline and amber divider, then a vertically-centred column of app cards, toki Chat, OpenCode, Hermes, OpenClaw, web dashboards, each bound to the pinned model (shown as a right-aligned chip). The active row is highlighted with a yellow accent bar. A status line shows the pinned model, backend health dots, and key hints; keys <code>1</code>–<code>9</code> jump straight to an app (or model).</p>
+    <h2 id="launcher">The launcher</h2>
+    <p>Bare <code>toki</code> opens the full-screen launcher when the terminal supports it. On Windows, Toki checks input and output capabilities and uses keyboard-first Textual with mouse reporting off. If the console lacks the required capabilities or Textual is missing, Toki falls back to the plain numbered launcher and chat prompt. Use <code>toki doctor</code> to see the selected terminal mode.</p>
+    <p>To choose the plain interface yourself, set <code>TOKI_CLI=1</code>. In PowerShell, use:</p>
+    <pre tabindex="0"><code>$env:TOKI_CLI = '1'
+toki tui</code></pre>
 
-    <table tabindex="0">
-      <thead><tr><th>Key</th><th>Action</th></tr></thead>
+    <div class="doc-table" role="region" tabindex="0" aria-labelledby="launcher">
+    <table>
+      <thead><tr><th scope="col">Key</th><th scope="col">Action</th></tr></thead>
       <tbody>
         <tr><td><code>↑</code> / <code>↓</code> (or <code>k</code> / <code>j</code>)</td><td>navigate apps or models</td></tr>
         <tr><td><code>Enter</code></td><td>launch the highlighted app with the pinned model</td></tr>
         <tr><td><code>→</code> / <code>Tab</code></td><td>flip to the model picker (per-model health dots + ctx)</td></tr>
         <tr><td><code>←</code></td><td>back to the app list</td></tr>
         <tr><td><code>Space</code></td><td>pin the highlighted model in the picker</td></tr>
-        <tr><td><code>s</code></td><td>open the settings pane (edit any registry field)</td></tr>
+        <tr><td><code>s</code></td><td>open the selected model's settings</td></tr>
         <tr><td><code>Esc</code> / <code>q</code></td><td>quit</td></tr>
       </tbody>
     </table>
+    </div>
 
-    <p>In the settings pane, <code>Enter</code> opens an editor for the highlighted field. Sizing and enum fields (<code>ctx_size</code>, <code>max_tokens</code>, <code>parallel</code>, <code>kv</code>, <code>reasoning</code>, <code>always_on</code>, <code>boot</code>) open a <strong>dropdown</strong> of presets with a <code>custom…</code> option that falls back to the free-text editor; paths, ports and ids stay plain text. Both editors have <strong>Save</strong> / <strong>Cancel</strong> buttons: <code>Save</code> writes the field to the registry (<code>~/.config/tokirecur/models.yaml</code>) immediately; <code>Cancel</code> (or <code>Esc</code>) discards.</p>
+    <p>In settings, <code>Enter</code> edits the highlighted field. Some fields offer preset choices; paths and ports use a text editor. Saving writes the new value to the model registry. For changes such as the context size or backend binary, the launcher can ask you to restart or switch the running model.</p>
 
-    <p>The <code>reasoning</code> field controls thinking mode: <code>auto</code>/<code>on</code> enable it, the model's reasoning is streamed (dimmed in the TUI chat, rendered as a separate block in the web UI); <code>off</code> passes <code>--reasoning off</code> to llama-server at launch. Changes take effect on the model's next start.</p>
+    <p>The <code>reasoning</code> setting controls the default thinking mode for models that support it. For a compatible model, chat can render reasoning separately from the answer.</p>
 
-    <h2>Interactive shell</h2>
-    <p>The shell prompt has a live status indicator, <code>llama:✓ daemon:✓</code> means both are reachable. Tab completion and command history are enabled if <code>prompt_toolkit</code> is installed (installed by default).</p>
-    <pre><code>up [--detach]                 start llama-server + daemon
+    <h2 id="interactive-shell">Interactive shell</h2>
+    <p>The shell prompt has a live status indicator, <code>llama:✓ daemon:✓</code> means both are reachable. Tab completion and command history are enabled if <code>prompt_toolkit</code> is installed; otherwise the shell uses plain input.</p>
+    <pre tabindex="0"><code>up [--detach]                 start llama-server + daemon
 down [-y]                     stop llama-server + daemon
 status                        show stack state
-doctor                        check llama-server, ROCm, GPU
+doctor                        check llama-server and GPU
 bench [args]                  run the benchmark suite
 run "prompt"                  one-shot completion via daemon
 stats                         cache index stats
 list [n]                      list cached prompts (default 20)
 show &lt;id&gt;                     show prompt details
 evict &lt;mb&gt;                    LRU evict to target MB
-clear                         wipe cache
+clear                         clear the local cache index and files
 model &lt;path&gt;                  set GGUF model path
 port llama &lt;n&gt; / daemon &lt;n&gt;   set ports
 ctx &lt;n&gt; / ngpu &lt;n&gt;            set context size / GPU layers
@@ -95,25 +126,27 @@ compare &lt;a.json&gt; &lt;b.json&gt;     compare two bench reports
 help [command]                show help for a command (or all)
 exit / quit / q               exit shell</code></pre>
 
-    <h2>TUI chat (<code>toki tui</code>)</h2>
+    <h2 id="terminal-chat">TUI chat (<code>toki tui</code>)</h2>
     <p>The full-screen terminal chat client. Three modes, switched with <code>Ctrl+1/2/3</code> (or in-chat slash commands):</p>
-    <table tabindex="0">
-      <thead><tr><th>Mode</th><th>What it does</th></tr></thead>
+    <div class="doc-table" role="region" tabindex="0" aria-labelledby="terminal-chat">
+    <table>
+      <thead><tr><th scope="col">Mode</th><th scope="col">What it does</th></tr></thead>
       <tbody>
-        <tr><td><code>raw</code></td><td>Sends directly to llama-server (bypasses cache)</td></tr>
+        <tr><td><code>raw</code></td><td>Sends directly to llama-server, bypassing the daemon</td></tr>
         <tr><td><code>cached</code></td><td>Sends through the toki daemon (recycling engine)</td></tr>
         <tr><td><code>compare</code></td><td>Runs each prompt both ways, shows side-by-side diff</td></tr>
       </tbody>
     </table>
+    </div>
 
-    <pre><code>toki tui                                   # chat against localhost daemon + llama-server
-toki tui --auth-token &lt;token&gt;              # if the daemon requires auth
-toki tui --daemon-url http://other:8787    # custom daemon</code></pre>
+    <pre tabindex="0"><code>toki tui
+toki tui --daemon-url http://127.0.0.1:8787</code></pre>
 
-    <p>Features: live TTFT sparkline + running hit-rate counter in the right panel; per-backend connection health (green/yellow/red); a slot state panel showing which slots are in use and which session owns them; precision retention panel (<code>Ctrl+P</code>) with baseline/recycled byte-identity stats; session pinning via UUID so multi-turn chats reuse the same slot; persistent history at <code>~/.local/share/tokirecur/history.jsonl</code> (XDG); graceful degradation, if the daemon is unreachable, mode auto-switches to raw.</p>
+    <p>TUI chat shows timing, cache metrics, backend health, and slot state. Sessions use an ID for daemon routing. Use <code>/help</code> for slash commands such as <code>/mode</code>, <code>/session-new</code>, <code>/slots</code>, and <code>/precision</code>.</p>
 
-    <table tabindex="0">
-      <thead><tr><th>Key</th><th>Action</th></tr></thead>
+    <div class="doc-table" role="region" tabindex="0" aria-labelledby="terminal-chat">
+    <table>
+      <thead><tr><th scope="col">Key</th><th scope="col">Action</th></tr></thead>
       <tbody>
         <tr><td><code>Ctrl+1/2/3</code></td><td>Switch to raw / cached / compare</td></tr>
         <tr><td><code>Enter</code></td><td>Send message</td></tr>
@@ -121,18 +154,20 @@ toki tui --daemon-url http://other:8787    # custom daemon</code></pre>
         <tr><td><code>Ctrl+R</code></td><td>Re-probe backends</td></tr>
         <tr><td><code>Ctrl+U</code></td><td>New session (new UUID)</td></tr>
         <tr><td><code>Ctrl+P</code></td><td>Run precision check</td></tr>
-        <tr><td><code>Ctrl+M</code></td><td>Toggle metrics / precision panel</td></tr>
+        <tr><td><code>F2</code> / <code>Ctrl+M</code></td><td>Toggle metrics / precision panel</td></tr>
+        <tr><td><code>Esc</code></td><td>Stop the current reply without keeping the partial answer in conversation history</td></tr>
         <tr><td><code>Ctrl+C</code></td><td>Quit</td></tr>
       </tbody>
     </table>
+    </div>
 
     <p class="note">Requires a TTY. From a non-interactive shell you'll get: <code>error: toki tui requires an interactive terminal (TTY).</code></p>
 
-    <h2>Web chat UI (<code>toki web</code>)</h2>
-    <p>A production-ready single-page chat interface with a single-click mode toggle (Raw / Cached / Compare), streaming responses, and live per-message metrics. Default port is <strong>7777</strong>, uncommon and unlikely to clash with other localhost services.</p>
-    <pre><code>toki web                                      # foreground, http://127.0.0.1:7777
+    <h2 id="web-chat">Web chat UI (<code>toki web</code>)</h2>
+    <p>A browser chat interface with a single-click mode toggle (Raw / Cached / Compare), streaming responses, and live per-message metrics. Default port is <strong>7777</strong>, uncommon and unlikely to clash with other localhost services.</p>
+    <pre tabindex="0"><code>toki web                                      # foreground, http://127.0.0.1:7777
 toki web --detach                             # background, log → ~/.local/state/tokirecur/web.log
-toki web --port 7778 --raw-url http://...:8088  # custom port + backend</code></pre>
+toki web --port 8888 --raw-url http://127.0.0.1:8088</code></pre>
     <ul>
       <li>Three inference modes via prominent toggle: Raw, Cached, Compare (side-by-side)</li>
       <li>Streaming responses with token-by-token display</li>
@@ -142,7 +177,20 @@ toki web --port 7778 --raw-url http://...:8088  # custom port + backend</code></
     </ul>
     <p>The UI is a single static page served by a FastAPI app with WebSocket streaming (<code>/ws/chat</code>). No external frontend dependencies, vanilla HTML/CSS/JS.</p>
 
-    <p class="callout">Next: <a href="/docs/architecture">Architecture</a>, the 5-step recycling algorithm.</p>
+    <h2 id="recording">Appearance and recording</h2>
+    <p><code>toki theme</code> lists themes and <code>toki theme default</code> restores the default. In launcher settings, <code>adapter_mode</code> selects an installed adapter or the base model. Changing a running model's adapter can require restarting its stack.</p>
+    <p>Recording is off by default. The launcher’s <kbd>Ctrl+T</kbd> or <code>toki tap on</code> turns it on for managed daemon turns, not direct raw inference. It stores local JSONL with messages, output, reasoning when present, and metrics. Treat it as sensitive data. <code>toki tap path</code> shows the location; <code>off</code> stops new recordings but does not erase existing files.</p>
+    <h2 id="dashboard">Benchmark dashboard</h2>
+    <p><code>toki dashboard --reports ./reports</code> reads saved benchmark JSON. It is separate from web chat and defaults to <code>http://127.0.0.1:7778</code>.</p>
+    <p class="callout">Next: <a href="/docs/architecture">How cache routing works</a>.</p>
+    <nav class="doc-next" aria-label="Related documentation">
+      <p>Keep reading</p>
+      <ul>
+        <li><a href="/docs/commands">Command reference</a></li>
+        <li><a href="/docs/quickstart">Quick start</a></li>
+      </ul>
+    </nav>
+    </div>
   </main>
 </div>
 

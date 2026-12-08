@@ -3,89 +3,114 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Production deploy: Toki Recur Docs</title>
-<meta name="description" content="Run Toki Recur as a system daemon: systemd/launchd units, auth, TLS, and the web UI.">
-<meta property="og:title" content="Production deploy: Toki Recur Docs">
-<meta property="og:description" content="Run Toki Recur as a system daemon: systemd/launchd units, auth, TLS, and the web UI.">
+<title>Deploy Toki Recur as a Local Inference Service</title>
+<meta name="description" content="Run Toki Recur under systemd or launchd, configure daemon authentication, and protect the optional web chat with a reverse proxy and TLS.">
+<meta property="og:title" content="Deploy Toki Recur as a Local Inference Service">
+<meta property="og:description" content="Run Toki Recur under systemd or launchd, configure daemon authentication, and protect the optional web chat with a reverse proxy and TLS.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://tokirecur.com/docs/deploy.html">
 <meta property="og:site_name" content="Toki Recur">
 <meta property="og:image" content="https://tokirecur.com/img/toki-bear.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Production deploy: Toki Recur Docs">
-<meta name="twitter:description" content="Run Toki Recur as a system daemon: systemd/launchd units, auth, TLS, and the web UI.">
+<meta name="twitter:title" content="Deploy Toki Recur as a Local Inference Service">
+<meta name="twitter:description" content="Run Toki Recur under systemd or launchd, configure daemon authentication, and protect the optional web chat with a reverse proxy and TLS.">
 <meta name="twitter:image" content="https://tokirecur.com/img/toki-bear.jpg">
 <link rel="canonical" href="https://tokirecur.com/docs/deploy.html">
-<meta name="theme-color" content="#08090b">
+<meta name="theme-color" content="#101110">
 <link rel="icon" href="/favicon.png" type="image/png" sizes="any">
+<link rel="preload" href="/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/fonts.css">
+<link rel="stylesheet" href="/theme.css">
 <link rel="stylesheet" href="/docs/docs.css">
-<noscript><style>.reveal { opacity: 1 !important; transform: none !important; }</style></noscript>
-<script src="/head.js"></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar">
   <nav aria-label="Main navigation">
-    <a class="brand" href="/" aria-label="Toki Recur home"><img class="logo" src="/img/logo.webp" alt="" width="36" height="36"> Toki Recur</a>
+    <a class="brand" href="/" aria-label="Toki Recur home"><img class="logo" src="/img/logo.webp" alt="" width="28" height="28"><span>toki <span class="wordmark-accent">recur</span></span></a>
     <div class="links">
-      <a href="/">Home</a>
-      <a href="/docs/" class="active" aria-current="page">Docs</a>
-      <a href="https://github.com/lhadzic377-netizen/TokiRecur" target="_blank" rel="noopener">GitHub</a>
+      <a href="/docs/">Docs</a>
+      <a class="github" href="https://github.com/lhadzic377-netizen/TokiRecur">GitHub</a>
     </div>
   </nav>
 </header>
 
 <div class="layout">
-  <aside class="sidebar" aria-label="Documentation">
-    <div class="doc-title">Documentation</div>
-    <a href="/docs/">Overview</a>
-    <a href="/docs/install">Install</a>
-    <a href="/docs/quickstart">Quick start</a>
-    <a href="/docs/commands">Command reference</a>
-    <a href="/docs/interfaces">Launcher &amp; shells</a>
-    <a href="/docs/architecture">Architecture</a>
-    <a href="/docs/api">API reference</a>
-    <a href="/docs/benchmark">Benchmark</a>
-    <a href="/docs/deploy" class="active" aria-current="page">Production deploy</a>
-    <a href="/docs/development">Development</a>
-  </aside>
+  <nav class="sidebar" aria-label="Documentation">
+    <button class="docs-menu" type="button" aria-controls="docs-links" hidden>Browse docs<span aria-hidden="true"></span></button>
+    <div class="sidebar-links" id="docs-links">
+      <p class="sidebar-label">Get started</p>
+      <a href="/docs/">Overview</a>
+      <a href="/docs/install">Install</a>
+      <a href="/docs/quickstart">Quick start</a>
+      <p class="sidebar-label">Reference</p>
+      <a href="/docs/commands">Command reference</a>
+      <a href="/docs/interfaces">Launcher &amp; shells</a>
+      <a href="/docs/architecture">Architecture</a>
+      <a href="/docs/api">API reference</a>
+      <p class="sidebar-label">Project</p>
+      <a href="/docs/benchmark">Benchmark</a>
+      <a href="/docs/deploy" aria-current="page">Production deploy</a>
+      <a href="/docs/development">Development</a>
+    </div>
+  </nav>
 
   <main class="doc" id="main" tabindex="-1">
-    <h1 class="reveal">Production deployment</h1>
+    <div class="doc-intro">
+    <nav class="breadcrumbs" aria-label="Breadcrumb">
+      <ol itemscope itemtype="https://schema.org/BreadcrumbList">
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><a itemprop="item" href="/"><span itemprop="name">Home</span></a><meta itemprop="position" content="1"></li>
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><a itemprop="item" href="/docs/"><span itemprop="name">Docs</span></a><meta itemprop="position" content="2"></li>
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><span itemprop="name" aria-current="page">Production deploy</span><meta itemprop="position" content="3"></li>
+      </ol>
+    </nav>
+    <h1>Production deployment</h1>
+    <p class="doc-lead">Run llama-server separately, then start the Toki Recur daemon as a system service. Set <code>TOKI_AUTH_TOKEN</code> to protect the daemon API. The optional web chat needs its own network or reverse-proxy access control.</p>
+    </div>
+    <nav class="doc-toc" aria-label="On this page">
+      <p>On this page</p>
+      <ol>
+        <li><a href="#systemd">Systemd</a></li>
+        <li><a href="#web-ui-tls">Web chat access and TLS</a></li>
+        <li><a href="#cache-persistence">Does cache state persist across restarts?</a></li>
+        <li><a href="#installers">Service installers and platforms</a></li>
+      </ol>
+    </nav>
+    <div class="doc-body">
 
-    <p class="reveal">The daemon and the web UI ship as systemd units in <code>packaging/systemd/</code>; llama-server runs as its own service on <code>127.0.0.1:8088</code>. Point <code>EnvironmentFile=</code> at a <code>/etc/toki-recur/toki.env</code> (chmod 600) with <code>TOKI_AUTH_TOKEN</code> set. That token gates the daemon API; the web UI is itself unauthenticated and proxies with that token, so protect the UI at the network or reverse-proxy layer.</p>
-
-    <h2>Systemd</h2>
-    <pre><code>sudo install -m 600 packaging/systemd/toki.env.example /etc/toki-recur/toki.env
-# edit: TOKI_AUTH_TOKEN=&lt;token&gt;
-sudo install -m 644 packaging/systemd/toki-recur.service packaging/systemd/toki-recur-web.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now toki-recur toki-recur-web</code></pre>
-    <p class="note">The units expect llama-server to be answering on <code>127.0.0.1:8088</code> already. Start it with your own unit or <code>toki model use &lt;name&gt;</code> under the same user; the two units above do not launch it.</p>
-    <p class="note">macOS uses a launchd LaunchDaemon instead; Windows wraps <code>toki serve</code> in NSSM or a scheduled task.</p>
-
-    <h2>Web UI access + TLS</h2>
+    <p>These instructions deploy the inference API and optional chat, not the static website. Start a compatible backend with a loaded model before sending inference requests. Installing the llama-server binary does not start it.</p>
+    <h2 id="systemd">Systemd</h2>
+    <p>On Linux, <code>sudo ./install.sh</code> installs the dedicated <code>toki</code> account, the package under <code>/opt/toki-recur</code>, and the daemon unit. It enables the unit at boot but does not start it in the current session. Configure <code>/etc/toki-recur/toki.env</code> (root-owned, mode 600) and start your separate backend at <code>127.0.0.1:8088</code> before starting the daemon.</p>
+    <p>The shipped unit runs <code>/usr/local/bin/toki serve --host 0.0.0.0 --port 8787 --backend-url http://127.0.0.1:8088</code>. This differs from the standalone CLI's loopback default. Set a strong <code>TOKI_AUTH_TOKEN</code> before starting the stock unit, restrict inbound access, and use an <code>ExecStart</code> override if you want a loopback bind or a different backend address. Changing <code>TOKI_BACKEND_URL</code> alone does not change that unit's explicit flag.</p>
+    <pre tabindex="0"><code>sudo systemctl start toki-recur.service
+sudo systemctl status toki-recur.service
+sudo journalctl -u toki-recur.service -f</code></pre>
+    <p>The optional <code>toki-recur-web.service</code> binds to <code>127.0.0.1:7777</code> and expects <code>/usr/bin/toki</code>. The system installer links <code>/usr/local/bin/toki</code> instead, so verify the path or set an override before enabling the chat unit. These are separate from the Linux user boot units managed by <code>toki service</code>.</p>
+    <h2 id="web-ui-tls">Web chat access and TLS</h2>
+    <p>Browser chat has no login or session cookie. Its server can authenticate proxied calls with the daemon's token. Anyone who can reach the chat can use the model. Keep it on loopback or add network restrictions and authentication at a reverse proxy. Same-origin checks and TLS are not substitutes for access control.</p>
+    <pre tabindex="0"><code>toki web --daemon-url http://127.0.0.1:8787 \
+         --raw-url http://127.0.0.1:8088 \
+         --tls-cert /path/to/cert.pem --tls-key /path/to/key.pem</code></pre>
+    <p>Use both TLS options or set both <code>TOKI_WEB_TLS_CERT</code> and <code>TOKI_WEB_TLS_KEY</code> for the process. Use <code>/healthz</code> for daemon liveness and <a href="/docs/api#health">the backend probe</a> for model-side readiness. Network restrictions should also cover monitoring routes that are exempt from daemon authentication.</p>
+    <h2 id="cache-persistence">Does cache state persist across restarts?</h2>
+    <p>Ordinary KV reuse requires a warm llama-server slot. Restarting llama-server clears its KV cache. On-disk index data and opt-in recordings are separate. See <a href="/docs/architecture#disk-layer">what survives a restart</a> and <a href="/docs/architecture#memt">the separate MemT feature</a>.</p>
+    <h2 id="installers">Service installers and platforms</h2>
     <ul>
-      <li>The web UI is always open, no login page, no session cookie. <code>TOKI_AUTH_TOKEN</code> protects the daemon from direct clients, but the web server authenticates its proxied calls (REST + WebSocket) with that same token, so anyone who can reach the UI can use the daemon through it. Bind it to localhost or put your own authentication in front.</li>
-      <li>Without a token the UI runs open, fine for localhost, exposed if bound to a network interface.</li>
-      <li>Serve HTTPS + <code>wss://</code> with <code>--tls-cert</code> / <code>--tls-key</code>, or set <code>TOKI_WEB_TLS_CERT</code> / <code>TOKI_WEB_TLS_KEY</code> in the env file (the systemd unit picks them up).</li>
-      <li>The web server refuses cross-origin requests and serves everything <code>Cache-Control: no-store</code> so a reload always gets one consistent copy of the UI.</li>
+      <li><strong>Linux:</strong> <code>sudo ./install.sh</code> installs the systemd daemon as described above.</li>
+      <li><strong>macOS:</strong> the root installer bootstraps <code>com.tokirecur</code> as a LaunchDaemon. The wrapper sources <code>/etc/toki-recur/toki.env</code>, binds to <code>0.0.0.0:8787</code>, and uses <code>TOKI_BACKEND_URL</code> or <code>http://127.0.0.1:8088</code>. Supply the token during setup or configure it and restart the service before use.</li>
+      <li><strong>Windows:</strong> the repository's root-level <code>install.ps1</code> installs the package and backend, not a Windows service. Run <code>toki serve --backend-url &lt;url&gt;</code> yourself or configure your own service wrapper or scheduled task.</li>
     </ul>
-
-    <pre><code>toki web --tls-cert /etc/toki-recur/tls/toki-recur.pem \
-         --tls-key  /etc/toki-recur/tls/toki-recur.key</code></pre>
-
-    <h2>Cross-session cache persistence (removed)</h2>
-    <p>Prefix reuse is <strong>in-memory only</strong>: the engine routes similar prompts to the same llama-server slot and lets the slot's KV cache serve the shared prefix (<code>cache_prompt=true</code>). This is lossless, outputs are byte-identical to a no-cache run.</p>
-    <p>Disk persistence via <code>?action=save</code> / <code>?action=restore</code> was removed: restoring disk KV corrupted precision (benchmarks showed 88% substantive divergence from baseline outputs). The <code>--slot-save-path</code> flag and the <code>.trkv</code> sidecar layer (<code>cache/blob.py</code>) remain in the codebase but are dormant, the engine never calls <code>cache_save</code> / <code>cache_load</code>, and starting llama-server with or without <code>--slot-save-path</code> changes nothing about behavior.</p>
-
-    <h2>Installers</h2>
-    <p><code>install.sh</code> bootstraps the full stack (own venv at <code>/opt/toki-recur</code>, package + llama-server + service unit) and works standalone without the pipx install. <code>install.ps1</code> installs the same stack on Windows but leaves the service to you (NSSM or a scheduled task). CI runs the Linux and macOS installers end-to-end on fresh runners and starts the installed daemon under systemd.</p>
-    <pre><code># Linux  -> systemd + logrotate   (macOS -> launchd LaunchDaemon)
-sudo ./install.sh</code></pre>
+    <p>Sources: <a href="https://github.com/lhadzic377-netizen/TokiRecur/tree/main/packaging">service units and wrappers</a> and <a href="https://github.com/lhadzic377-netizen/TokiRecur/blob/main/install.sh">system installer</a>.</p>
 
     <p class="callout">Next: <a href="/docs/development">Development</a>, repo layout, tests, license.</p>
+    <nav class="doc-next" aria-label="Related documentation">
+      <p>Keep reading</p>
+      <ul>
+        <li><a href="/docs/install">Install Toki Recur</a></li>
+        <li><a href="/docs/api">API reference</a></li>
+      </ul>
+    </nav>
+    </div>
   </main>
 </div>
 

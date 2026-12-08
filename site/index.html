@@ -17,23 +17,18 @@
 <meta name="twitter:title" content="Toki Recur: KV cache reuse for LLM inference">
 <meta name="twitter:description" content="Drop-in prefix caching across CUDA, ROCm, SYCL, OpenVINO, Vulkan, Metal, and CPU.">
 <meta name="twitter:image" content="https://tokirecur.com/img/toki-bear.jpg">
-<meta name="theme-color" content="#070a11">
+<meta name="theme-color" content="#101110">
 <link rel="canonical" href="https://tokirecur.com/">
 <link rel="icon" href="/favicon.png" type="image/png" sizes="any">
+<link rel="preload" href="/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/fonts.css">
 <link rel="stylesheet" href="/style.css?v=65">
+<link rel="stylesheet" href="/theme.css">
 <link rel="stylesheet" href="/landing.css?v=1">
-<link rel="stylesheet" href="/splash-cursor.css">
-<link rel="stylesheet" href="/liquid-chrome.css">
-<link rel="stylesheet" href="/material.css">
-<link rel="stylesheet" href="/liquid-glass.css">
-<script src="/liquid-glass.js" defer></script>
-<script src="/material.js" defer></script>
-<noscript><style>.reveal { opacity: 1 !important; transform: none !important; }</style></noscript>
 <script src="/head.js"></script>
 </head>
 <body>
-<a class="skip-link" href="#main">Skip to content</a>
+<a class="skip-link" href="#top">Skip to content</a>
 <header class="topbar">
   <nav aria-label="Main navigation">
     <a class="brand" href="#top" aria-label="Toki Recur home">
@@ -57,268 +52,99 @@
 
 <main id="top" tabindex="-1">
 
-  <!-- ── 1 · the hero ─────────────────────────────────────────────────── -->
-  <section class="l-hero">
-    <div class="liquid-chrome" id="hero-chrome" aria-hidden="true">
-      <canvas class="liquid-chrome__canvas"></canvas>
-    </div>
+  <section class="l-hero" aria-labelledby="hero-title">
     <div class="l-hero-copy">
-      <p class="kicker reveal"><span class="accent">Local LLM inference</span> · drop-in prefix caching for llama.cpp</p>
-      <h1 class="reveal">Reuse the KV cache.<br>Stop recomputing<br><span class="accent">the same context twice.</span></h1>
-      <p class="lede reveal">
-        An OpenAI-compatible daemon in front of llama-server. Agents that share a long system
-        prompt compute it once, then replay it from memory.
-      </p>
-      <div class="cta reveal">
-        <a class="btn primary" href="#quickstart">
-          Install and run
-          <span class="btn-icon" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none"><path d="M2 8h11M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-        </a>
-        <a class="btn ghost glass-surface" href="#benchmarks" data-distortion-scale="-140" data-displace="0.4">See measured results</a>
+      <p class="kicker">Prefix caching for llama.cpp</p>
+      <h1 id="hero-title"><span>Run the same</span> <span>prompt prefix once.</span></h1>
+      <p class="lede">Toki Recur sits in front of llama-server and reuses cached context across your local agents.</p>
+      <div class="cta">
+        <a class="btn primary" href="#quickstart">Install and run <span aria-hidden="true">&rarr;</span></a>
+        <a class="text-link" href="#benchmarks">See benchmarks</a>
       </div>
     </div>
 
-    <figure class="l-hero-media reveal">
-      <div class="win">
-        <div class="win-bar">
-          <span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-          <span class="win-title">toki, the launcher</span>
-          <span class="win-chip glass-surface" data-distortion-scale="-70" data-displace="0.2">live in this tab</span>
+    <figure class="cache-diagram" aria-labelledby="cache-diagram-title">
+      <figcaption id="cache-diagram-title">Two requests, one shared prefix</figcaption>
+      <div class="cache-row">
+        <div class="cache-row-label"><strong>First request</strong><span>Compute the full prompt</span></div>
+        <div class="cache-track">
+          <span class="cache-prefix">Shared prefix</span>
+          <span class="cache-tail">New text A</span>
         </div>
-        <p class="sr-only" id="tui-summary">The toki launcher: the agents it can start, the model in use, and the settings. Use the arrow keys to move, Enter to open, S for the settings, and the right arrow for the model list. Nothing here is connected to a model.</p>
-        <div class="tui" data-tui aria-describedby="tui-summary"></div>
-        <noscript>
-          <style>.tui { display: none; }</style>
-          <img src="/img/launcher-live.webp" alt="The toki launcher: the TOKI wordmark, the model in use, and the agents it can start" width="1302" height="701" loading="eager">
-        </noscript>
       </div>
+      <div class="cache-row">
+        <div class="cache-row-label"><strong>Next request</strong><span>Compute only the new tokens</span></div>
+        <div class="cache-track">
+          <span class="cache-prefix cache-prefix--hit">Reuse prefix</span>
+          <span class="cache-tail">New text B</span>
+        </div>
+      </div>
+      <p class="cache-note">Reuse stops at the first token that differs.</p>
     </figure>
   </section>
 
-  <!-- ── 2 · the proof strip ──────────────────────────────────────────── -->
-  <section class="l-proof" aria-label="Measured results">
+  <section class="l-proof" aria-labelledby="proof-title">
+    <div class="l-proof-copy">
+      <h2 id="proof-title">Best measured run</h2>
+      <p>Qwen3.5-122B-A10B, 65k-context summarization, AMD Ryzen AI MAX+ 395.</p>
+    </div>
     <dl class="l-proof-row">
-      <div class="l-proof-cell">
-        <dt>time to first token</dt>
-        <dd class="num">+96.2%</dd>
-      </div>
-      <div class="l-proof-cell">
-        <dt>prefill throughput</dt>
-        <dd class="num">+1282.5%</dd>
-      </div>
-      <div class="l-proof-cell">
-        <dt>cache hit rate (summarization)</dt>
-        <dd class="num">97.1%</dd>
-      </div>
-      <div class="l-proof-cell">
-        <dt>model patches</dt>
-        <dd class="num">0</dd>
-      </div>
+      <div><dt>Lower time to first token</dt><dd>96.2%</dd></div>
+      <div><dt>Prefill throughput vs. baseline</dt><dd>13.8&times;</dd></div>
+      <div><dt>Cache hit rate</dt><dd>97.1%</dd></div>
     </dl>
-    <p class="l-proof-note">Best measured TTFT and prefill result: Qwen3.5-122B-A10B, summarization, 65k context, AMD Ryzen AI MAX+ 395. The hit rate above is from that same run.
-      <a href="#benchmarks">The full table and the method.</a></p>
+    <p class="l-proof-note">In the no-overlap control on the same model, cache hits were 0%. <a class="text-link" href="/docs/benchmark">Results and methodology</a></p>
   </section>
 
-  <!-- ── 3 · the statement ────────────────────────────────────────────── -->
-  <section class="l-statement">
-    <p class="overline">The premise</p>
-    <p class="l-statement-line reveal">The prompt arrives. The prefix matches.<br><em>The prefill disappears.</em></p>
-  </section>
-
-  <!-- ── 4 · the mechanism ────────────────────────────────────────────── -->
-  <section class="mechanism" id="mechanism">
-    <div class="mech-grid">
-      <div class="mech-copy">
-        <p class="overline">The mechanism</p>
-        <h2 >Every request is compared against the KV blocks already in memory.</h2>
-        <p class="section-sub">Token by token. The longest identical prefix is replayed instead of
-          recomputed. There is no second model, no separate cache server, no client change.</p>
-      </div>
-      <figure class="mech-stage glass--panel" aria-hidden="true">
-        <figcaption class="mech-head">
-          <span class="mech-title">incoming prompt &rarr; prefix matcher</span>
-          <span class="mech-readout"><b data-mech-replayed>0</b> replayed<span class="mech-dot">&middot;</span><b data-mech-computed>0</b> computed</span>
-        </figcaption>
-        <div class="mech-cells" data-mech-cells><div class="mech-scan" data-mech-scan></div></div>
-        <div class="mech-legend">
-          <span><i class="dot-replay"></i>replayed from KV cache</span>
-          <span><i class="dot-compute"></i>computed</span>
-          <span><i class="dot-new"></i>not in the prefix</span>
-        </div>
-      </figure>
+  <section class="l-steps" id="how" aria-labelledby="how-title">
+    <div class="l-steps-head" id="mechanism">
+      <h2 id="how-title">How cache reuse works</h2>
+      <p class="section-sub">Toki Recur exposes an OpenAI-compatible API in front of llama-server. When requests begin with identical tokens, the model can skip the prefill work it already did.</p>
+      <a class="text-link" href="/docs/architecture">Read the architecture</a>
     </div>
-    <dl class="mech-facts">
-      <div>
-        <dt>match</dt>
-        <dd>exact prefix, byte for byte</dd>
-      </div>
-      <div>
-        <dt>cache</dt>
-        <dd>one KV pool, shared by every client</dd>
-      </div>
-      <div>
-        <dt>client</dt>
-        <dd>OpenAI-compatible: point at the daemon and keep going</dd>
-      </div>
+    <dl class="cache-facts">
+      <div><dt>Match the prefix</dt><dd>Matching starts at the first token. A change near the beginning leaves less to reuse.</dd></div>
+      <div><dt>Reuse the cached state</dt><dd>Clients on the same daemon can reuse a resident prefix without changing their prompts.</dd></div>
+      <div><dt>Compute the rest</dt><dd>The model processes the unmatched tokens. If a prefix is evicted or the server restarts, it has to be computed again.</dd></div>
     </dl>
   </section>
 
-  <!-- ── 5 · the launcher ───────────────────────────────────────────────── -->
-  <section class="l-show l-show--stack l-show--launcher">
-    <div class="l-show-copy l-show-copy--duo">
-      <div>
-        <p class="overline">The launcher</p>
-        <h2 >Every agent you run, in one window.</h2>
-      </div>
-      <div>
-        <p class="section-sub">The full-screen terminal launcher ships with the package: the agents it can
-          start, the model in use, the settings that matter, and a restart warning when a change needs one.</p>
-        <p class="l-show-note">It is a terminal program. It reads and writes like one.</p>
-      </div>
+  <section class="l-show" aria-labelledby="launcher-title">
+    <div class="l-show-copy">
+      <h2 id="launcher-title">Launch your agents from one terminal</h2>
+      <p class="section-sub">Run <code>toki</code> to select a local model, change its context, and start your coding agents with it.</p>
+      <a class="text-link" href="/docs/interfaces">Browse launcher and shell commands</a>
     </div>
-    <div class="l-launcher-row">
+    <div class="l-launcher-media">
+      <details class="launcher-demo">
+        <summary>Try the launcher demo</summary>
+        <p id="tui-summary">This browser simulation is not connected to a model. Use the arrow keys to move, Enter to open, or S for settings.</p>
+        <div class="tui" data-tui></div>
+      </details>
       <figure class="l-launcher">
-        <div class="l-launcher-scroll" tabindex="0" role="group" aria-label="The toki launcher screenshot, scrollable">
-          <img src="/img/launcher-plate.webp?v=1" alt="The toki launcher in a terminal: the TOKI wordmark, the model in use, and the full list of agents it can start, from toki and OpenCode through DeepSeek Harness, Claude Code, Kimi and OMP." width="948" height="654" loading="lazy">
-        </div>
-        <figcaption>Captured from the real launcher. Every row is a program it can start with the selected model.</figcaption>
-      </figure>
-      <dl class="l-launcher-keys" aria-label="Launcher keys">
-        <div>
-          <dt><kbd>&uarr;</kbd><kbd>&darr;</kbd></dt>
-          <dd>Move between agents.</dd>
-        </div>
-        <div>
-          <dt><kbd>1</kbd>&ndash;<kbd>9</kbd></dt>
-          <dd>Jump straight to a row.</dd>
-        </div>
-        <div>
-          <dt><kbd>&rarr;</kbd></dt>
-          <dd>Open the model list.</dd>
-        </div>
-        <div>
-          <dt><kbd>m</kbd></dt>
-          <dd>Change the model or its context.</dd>
-        </div>
-        <div>
-          <dt><kbd>s</kbd></dt>
-          <dd>Settings, with the restart warning.</dd>
-        </div>
-        <div>
-          <dt><kbd>enter</kbd></dt>
-          <dd>Launch the highlighted agent.</dd>
-        </div>
-      </dl>
-    </div>
-    <p class="l-pan-hint">Swipe the window to see the rest of it.</p>
-  </section>
-
-  <!-- ── 6 · the package ──────────────────────────────────────────────── -->
-  <section class="l-package" id="what">
-    <div class="l-package-head">
-      <p class="overline">The package</p>
-      <h2 >Everything in the package.</h2>
-      <p class="section-sub">The daemon is only half of it. These are the parts you get on the same install.</p>
-    </div>
-    <ul class="l-package-grid">
-      <li class="l-panel l-panel--feature">
-        <img src="/img/launcher-live.webp" alt="The Toki Recur launcher with its model and harness list" width="1302" height="701" loading="lazy">
-        <div class="l-panel-overlay">
-          <p class="code-label">The launcher</p>
-          <h3>Drop-in cache</h3>
-          <p>Point any OpenAI-compatible client at the toki daemon. Prompts that share a prefix return instantly.</p>
-        </div>
-      </li>
-      <li class="l-panel l-panel--wide">
-        <!--DIAGRAM:dg-fanout-->
-        <div>
-          <h3>Live reuse</h3>
-          <p>Prompts that begin with the same tokens reuse the slot that already holds them. The match is exact, token for token.</p>
-        </div>
-      </li>
-      <li class="l-panel">
-        <!--DIAGRAM:dg-pools-->
-        <h3>Hot prefixes stay resident</h3>
-        <p>The most-reused prefixes get slots held across requests instead of being recycled every turn, so a long system prompt stays warm.</p>
-      </li>
-      <li class="l-panel">
-        <!--DIAGRAM:dg-ram-->
-        <h3>RAM-aware by default</h3>
-        <p>The daemon reads the GGUF header, fits the KV cache into the machine's memory, and advertises the real context to clients.</p>
-      </li>
-      <li class="l-panel l-panel--wide">
-        <!--DIAGRAM:dg-bench-->
-        <div>
-          <h3>Benchmark harness</h3>
-          <p>Run real workloads, agent loops, RAG chunks, adversarial prompts, and report cache-hit rates vs. a fresh cache.</p>
-        </div>
-      </li>
-      <li class="l-panel l-panel--wide">
-        <!--DIAGRAM:dg-interfaces-->
-        <div>
-          <h3>TUI + API</h3>
-          <p>A full-screen terminal chat and the OpenAI-compatible API, in one package, in front of one daemon.</p>
-        </div>
-      </li>
-    </ul>
-  </section>
-
-  <!-- ── 7 · three commands ───────────────────────────────────────────── -->
-  <section class="l-steps" id="how">
-    <div class="l-steps-head">
-      <p class="overline">Three commands</p>
-      <h2 >Three commands from cold start to a shared cache.</h2>
-      <p class="section-sub">Boot the stack, wire your clients at the daemon, and let the prefix matcher do the rest.</p>
-    </div>
-    <div class="l-steps-grid">
-      <ol class="l-steps-row">
-        <li  data-n="01"><span class="body"><strong>Boot.</strong> <code>toki model use</code> starts llama-server plus the toki
-          daemon, wires your CLI tools at it, and writes the effective context it can actually hold.</span></li>
-        <li  data-n="02"><span class="body"><strong>Stream.</strong> Clients call the daemon's OpenAI-compatible API. Shared
-          prefixes hit the cached KV blocks instead of re-running the model.</span></li>
-        <li  data-n="03"><span class="body"><strong>Reuse.</strong> The slot keeps the computed prefix in memory, so a later request
-          that begins with the same tokens reads it back instead of prefilling. A restart, a spill or an eviction starts cold.</span></li>
-      </ol>
-      <figure class="l-loop" aria-label="A prompt is computed once and then replayed from memory">
-        <svg viewBox="0 0 440 210" role="presentation">
-        <path class="loop-arc" d="M352 46 C352 118 132 116 96 146"/>
-        <circle class="loop-runner" r="5.5">
-          <animateMotion dur="2.8s" repeatCount="indefinite" path="M352 46 C352 118 132 116 96 146"/>
-        </circle>
-        <path class="loop-arc loop-arc-back" d="M96 152 C96 120 330 122 352 54"/>
-        <circle class="loop-runner loop-runner-back" r="4.5">
-          <animateMotion dur="2.8s" begin="1.4s" repeatCount="indefinite" path="M96 152 C96 120 330 122 352 54"/>
-        </circle>
-
-        <rect class="loop-block" x="322" y="20" width="96" height="36" rx="9"/>
-        <text class="loop-label" x="370" y="42" text-anchor="middle">prompt</text>
-
-        <rect class="loop-block hit" x="60" y="132" width="72" height="44" rx="10"/>
-        <rect class="loop-block" x="144" y="132" width="72" height="44" rx="10"/>
-        <rect class="loop-block" x="228" y="132" width="72" height="44" rx="10"/>
-        <rect class="loop-block" x="312" y="132" width="72" height="44" rx="10"/>
-
-        <text class="loop-label hit" x="96" y="196" text-anchor="middle">computed once</text>
-        <text class="loop-label" x="264" y="196" text-anchor="middle">replayed from memory</text>
-      </svg>
-        <figcaption>The same prefix, computed once. A later request that shares it reads it back.</figcaption>
+        <a href="/img/launcher-plate.webp">
+          <img src="/img/launcher-plate.webp" alt="Toki Recur terminal launcher showing the active model, agent menu, and keyboard shortcuts." width="948" height="654" loading="lazy">
+        </a>
+        <figcaption>Captured from the real launcher. Select the screenshot to view it at full size.</figcaption>
       </figure>
     </div>
   </section>
 
-  <!-- ── 8 · the benchmarks ───────────────────────────────────────────── -->
-  <section class="l-bench" id="benchmarks">
+  <section class="l-package" id="what" aria-labelledby="package-title">
+    <h2 id="package-title">What comes with Toki Recur</h2>
+    <dl class="package-list">
+      <div><dt><a href="/docs/api">OpenAI-compatible daemon</a></dt><dd>Point your existing agents at the local API. No llama.cpp patches required.</dd></div>
+      <div><dt><a href="/docs/architecture">Cache and memory management</a></dt><dd>Keep frequently reused prefixes resident and size the KV cache for the available memory.</dd></div>
+      <div><dt><a href="/docs/benchmark">Benchmark harness</a></dt><dd>Compare cached and uncached runs with your own models and workloads.</dd></div>
+    </dl>
+  </section>
+
+  <section class="l-bench" id="benchmarks" aria-labelledby="benchmarks-title">
     <div class="l-bench-head">
-      <p class="overline">Benchmarks</p>
-      <h2>Cache-hit efficiency &amp; throughput.</h2>
-      <p class="section-sub">Measured on an AMD Ryzen AI MAX+ 395 (Ryzen AI Halo) via llama-server. Four models, nine workloads each.</p>
+      <h2 id="benchmarks-title">Benchmark results</h2>
+      <p class="section-sub">Four models and nine workloads per model, measured on AMD Ryzen AI MAX+ 395. Time to first token is shown as a reduction from the uncached baseline.</p>
     </div>
     <div class="bench-picker">
-      <dl class="bench-summary" aria-live="polite" aria-label="Summary of the selected model">
-        <div><dt>best TTFT</dt><dd data-bench="ttft">—</dd></div>
-        <div><dt>best prefill</dt><dd data-bench="prefill">—</dd></div>
-        <div><dt>mean hit rate</dt><dd data-bench="hit">—</dd></div>
-      </dl>
       <div class="bench-tabs" role="tablist" aria-label="Benchmarked models">
         <button type="button" class="bench-tab active" id="tab-m9b" role="tab" aria-selected="true" aria-controls="m9b" tabindex="0" data-model="m9b">Qwen3.5-9B-Q4_K_M</button>
         <button type="button" class="bench-tab" id="tab-m35b" role="tab" aria-selected="false" aria-controls="m35b" tabindex="-1" data-model="m35b">Qwen3.6-35B-A3B (UD-Q4_K_M)</button>
@@ -328,80 +154,80 @@
       <div class="table-wrap bench-panel active" id="m9b" role="tabpanel" tabindex="0" aria-labelledby="tab-m9b">
         <table>
           <thead>
-            <tr><th>Workload</th><th>TTFT Δ</th><th>Prefill Δ</th><th>Hit</th><th>Score</th><th>Grade</th></tr>
+            <tr><th>Workload</th><th>TTFT reduction</th><th>Prefill gain</th><th>Cache hits</th><th>Score</th><th>Grade</th></tr>
           </thead>
           <tbody>
-            <tr ><td><code>realistic_mixed</code></td><td>+66.8%</td><td>+560.9%</td><td>88.1%</td><td>84.4</td><td><span class="grade">A</span></td></tr>
-            <tr ><td><code>summarization</code></td><td>+90.7%</td><td>+1090.7%</td><td>95.0%</td><td>92.0</td><td><span class="grade">A+</span></td></tr>
-            <tr ><td><code>code_review</code></td><td>+77.8%</td><td>+379.5%</td><td>96.7%</td><td>90.0</td><td><span class="grade">A+</span></td></tr>
-            <tr ><td><code>agent_long_output</code></td><td>+22.9%</td><td>+41.2%</td><td>98.0%</td><td>64.4</td><td><span class="grade mid">C</span></td></tr>
-            <tr ><td><code>agent_100</code></td><td>+45.0%</td><td>+264.0%</td><td>99.0%</td><td>47.3</td><td><span class="grade bad">F</span></td></tr>
-            <tr ><td><code>rag_chunks</code></td><td>+47.0%</td><td>+226.0%</td><td>87.5%</td><td>47.7</td><td><span class="grade bad">F</span></td></tr>
-            <tr ><td><code>agent_long_context</code></td><td>+47.7%</td><td>+264.6%</td><td>90.0%</td><td>47.1</td><td><span class="grade bad">F</span></td></tr>
-            <tr ><td><code>no_overlap</code></td><td>+16.7%</td><td>+18.0%</td><td>0.0%</td><td>12.0</td><td><span class="grade bad">F</span></td></tr>
-            <tr ><td><code>stress_adversarial</code></td><td>+20.4%</td><td>+33.1%</td><td>52.2%</td><td>52.3</td><td><span class="grade mid">D</span></td></tr>
+            <tr><td><code>realistic_mixed</code></td><td>66.8%</td><td>+560.9%</td><td>88.1%</td><td>84.4</td><td><span class="grade">A</span></td></tr>
+            <tr><td><code>summarization</code></td><td>90.7%</td><td>+1090.7%</td><td>95.0%</td><td>92.0</td><td><span class="grade">A+</span></td></tr>
+            <tr><td><code>code_review</code></td><td>77.8%</td><td>+379.5%</td><td>96.7%</td><td>90.0</td><td><span class="grade">A+</span></td></tr>
+            <tr><td><code>agent_long_output</code></td><td>22.9%</td><td>+41.2%</td><td>98.0%</td><td>64.4</td><td><span class="grade mid">C</span></td></tr>
+            <tr><td><code>agent_100</code></td><td>45.0%</td><td>+264.0%</td><td>99.0%</td><td>47.3</td><td><span class="grade bad">F</span></td></tr>
+            <tr><td><code>rag_chunks</code></td><td>47.0%</td><td>+226.0%</td><td>87.5%</td><td>47.7</td><td><span class="grade bad">F</span></td></tr>
+            <tr><td><code>agent_long_context</code></td><td>47.7%</td><td>+264.6%</td><td>90.0%</td><td>47.1</td><td><span class="grade bad">F</span></td></tr>
+            <tr><td><code>no_overlap</code></td><td>16.7%</td><td>+18.0%</td><td>0.0%</td><td>12.0</td><td><span class="grade bad">F</span></td></tr>
+            <tr><td><code>stress_adversarial</code></td><td>20.4%</td><td>+33.1%</td><td>52.2%</td><td>52.3</td><td><span class="grade mid">D</span></td></tr>
           </tbody>
         </table>
       </div>
       <div class="table-wrap bench-panel" id="m35b" role="tabpanel" tabindex="0" aria-labelledby="tab-m35b" hidden>
         <table>
           <thead>
-            <tr><th>Workload</th><th>TTFT Δ</th><th>Prefill Δ</th><th>Hit</th><th>Score</th><th>Grade</th></tr>
+            <tr><th>Workload</th><th>TTFT reduction</th><th>Prefill gain</th><th>Cache hits</th><th>Score</th><th>Grade</th></tr>
           </thead>
           <tbody>
-            <tr ><td><code>realistic_mixed</code></td><td>+74.2%</td><td>+685.3%</td><td>87.6%</td><td>86.8</td><td><span class="grade">A</span></td></tr>
-            <tr ><td><code>summarization</code></td><td>+93.5%</td><td>+1187.2%</td><td>95.8%</td><td>93.7</td><td><span class="grade">A+</span></td></tr>
-            <tr ><td><code>code_review</code></td><td>+84.1%</td><td>+494.6%</td><td>96.9%</td><td>91.5</td><td><span class="grade">A+</span></td></tr>
-            <tr ><td><code>agent_long_output</code></td><td>+29.8%</td><td>+58.4%</td><td>97.2%</td><td>69.3</td><td><span class="grade mid">C</span></td></tr>
-            <tr ><td><code>agent_100</code></td><td>+54.3%</td><td>+343.7%</td><td>98.7%</td><td>59.8</td><td><span class="grade mid">D</span></td></tr>
-            <tr ><td><code>rag_chunks</code></td><td>+54.7%</td><td>+299.1%</td><td>91.8%</td><td>59.9</td><td><span class="grade mid">D</span></td></tr>
-            <tr ><td><code>agent_long_context</code></td><td>+54.9%</td><td>+347.2%</td><td>93.6%</td><td>59.7</td><td><span class="grade mid">D</span></td></tr>
-            <tr ><td><code>no_overlap</code></td><td>+14.8%</td><td>+17.2%</td><td>0.0%</td><td>11.9</td><td><span class="grade bad">F</span></td></tr>
-            <tr ><td><code>stress_adversarial</code></td><td>+29.2%</td><td>+48.7%</td><td>54.8%</td><td>59.4</td><td><span class="grade mid">D</span></td></tr>
+            <tr><td><code>realistic_mixed</code></td><td>74.2%</td><td>+685.3%</td><td>87.6%</td><td>86.8</td><td><span class="grade">A</span></td></tr>
+            <tr><td><code>summarization</code></td><td>93.5%</td><td>+1187.2%</td><td>95.8%</td><td>93.7</td><td><span class="grade">A+</span></td></tr>
+            <tr><td><code>code_review</code></td><td>84.1%</td><td>+494.6%</td><td>96.9%</td><td>91.5</td><td><span class="grade">A+</span></td></tr>
+            <tr><td><code>agent_long_output</code></td><td>29.8%</td><td>+58.4%</td><td>97.2%</td><td>69.3</td><td><span class="grade mid">C</span></td></tr>
+            <tr><td><code>agent_100</code></td><td>54.3%</td><td>+343.7%</td><td>98.7%</td><td>59.8</td><td><span class="grade mid">D</span></td></tr>
+            <tr><td><code>rag_chunks</code></td><td>54.7%</td><td>+299.1%</td><td>91.8%</td><td>59.9</td><td><span class="grade mid">D</span></td></tr>
+            <tr><td><code>agent_long_context</code></td><td>54.9%</td><td>+347.2%</td><td>93.6%</td><td>59.7</td><td><span class="grade mid">D</span></td></tr>
+            <tr><td><code>no_overlap</code></td><td>14.8%</td><td>+17.2%</td><td>0.0%</td><td>11.9</td><td><span class="grade bad">F</span></td></tr>
+            <tr><td><code>stress_adversarial</code></td><td>29.2%</td><td>+48.7%</td><td>54.8%</td><td>59.4</td><td><span class="grade mid">D</span></td></tr>
           </tbody>
         </table>
       </div>
       <div class="table-wrap bench-panel" id="m27b" role="tabpanel" tabindex="0" aria-labelledby="tab-m27b" hidden>
         <table>
           <thead>
-            <tr><th>Workload</th><th>TTFT Δ</th><th>Prefill Δ</th><th>Hit</th><th>Score</th><th>Grade</th></tr>
+            <tr><th>Workload</th><th>TTFT reduction</th><th>Prefill gain</th><th>Cache hits</th><th>Score</th><th>Grade</th></tr>
           </thead>
           <tbody>
-            <tr >
+            <tr>
               <td><code>realistic_mixed</code></td>
-              <td>+62.4%</td><td>+412.7%</td><td>84.2%</td><td>78.2</td><td><span class="grade">B</span></td>
+              <td>62.4%</td><td>+412.7%</td><td>84.2%</td><td>78.2</td><td><span class="grade">B</span></td>
             </tr>
-            <tr >
+            <tr>
               <td><code>summarization</code></td>
-              <td>+81.3%</td><td>+842.1%</td><td>92.4%</td><td>88.5</td><td><span class="grade">A-</span></td>
+              <td>81.3%</td><td>+842.1%</td><td>92.4%</td><td>88.5</td><td><span class="grade">A-</span></td>
             </tr>
-            <tr >
+            <tr>
               <td><code>code_review</code></td>
-              <td>+73.1%</td><td>+312.8%</td><td>94.1%</td><td>86.1</td><td><span class="grade">A-</span></td>
+              <td>73.1%</td><td>+312.8%</td><td>94.1%</td><td>86.1</td><td><span class="grade">A-</span></td>
             </tr>
-            <tr >
+            <tr>
               <td><code>agent_long_output</code></td>
-              <td>+20.3%</td><td>+32.7%</td><td>96.2%</td><td>61.8</td><td><span class="grade mid">C-</span></td>
+              <td>20.3%</td><td>+32.7%</td><td>96.2%</td><td>61.8</td><td><span class="grade mid">C-</span></td>
             </tr>
-            <tr >
+            <tr>
               <td><code>agent_100</code></td>
-              <td>+38.4%</td><td>+182.3%</td><td>98.1%</td><td>44.9</td><td><span class="grade bad">F</span></td>
+              <td>38.4%</td><td>+182.3%</td><td>98.1%</td><td>44.9</td><td><span class="grade bad">F</span></td>
             </tr>
-            <tr >
+            <tr>
               <td><code>rag_chunks</code></td>
-              <td>+40.1%</td><td>+161.9%</td><td>84.4%</td><td>45.2</td><td><span class="grade bad">F</span></td>
+              <td>40.1%</td><td>+161.9%</td><td>84.4%</td><td>45.2</td><td><span class="grade bad">F</span></td>
             </tr>
-            <tr >
+            <tr>
               <td><code>agent_long_context</code></td>
-              <td>+40.3%</td><td>+191.0%</td><td>86.2%</td><td>44.6</td><td><span class="grade bad">F</span></td>
+              <td>40.3%</td><td>+191.0%</td><td>86.2%</td><td>44.6</td><td><span class="grade bad">F</span></td>
             </tr>
-            <tr >
+            <tr>
               <td><code>no_overlap</code></td>
-              <td>+14.2%</td><td>+15.1%</td><td>0.0%</td><td>11.8</td><td><span class="grade bad">F</span></td>
+              <td>14.2%</td><td>+15.1%</td><td>0.0%</td><td>11.8</td><td><span class="grade bad">F</span></td>
             </tr>
-            <tr >
+            <tr>
               <td><code>stress_adversarial</code></td>
-              <td>+16.4%</td><td>+25.2%</td><td>48.1%</td><td>49.1</td><td><span class="grade bad">F</span></td>
+              <td>16.4%</td><td>+25.2%</td><td>48.1%</td><td>49.1</td><td><span class="grade bad">F</span></td>
             </tr>
           </tbody>
         </table>
@@ -409,89 +235,61 @@
       <div class="table-wrap bench-panel" id="m122b" role="tabpanel" tabindex="0" aria-labelledby="tab-m122b" hidden>
         <table>
           <thead>
-            <tr><th>Workload</th><th>TTFT Δ</th><th>Prefill Δ</th><th>Hit</th><th>Score</th><th>Grade</th></tr>
+            <tr><th>Workload</th><th>TTFT reduction</th><th>Prefill gain</th><th>Cache hits</th><th>Score</th><th>Grade</th></tr>
           </thead>
           <tbody>
-            <tr >
+            <tr>
               <td><code>realistic_mixed</code></td>
-              <td>+82.1%</td><td>+791.3%</td><td>90.2%</td><td>89.7</td><td><span class="grade">A</span></td>
+              <td>82.1%</td><td>+791.3%</td><td>90.2%</td><td>89.7</td><td><span class="grade">A</span></td>
             </tr>
-            <tr >
+            <tr>
               <td><code>summarization</code></td>
-              <td>+96.2%</td><td>+1282.5%</td><td>97.1%</td><td>95.8</td><td><span class="grade">A+</span></td>
+              <td>96.2%</td><td>+1282.5%</td><td>97.1%</td><td>95.8</td><td><span class="grade">A+</span></td>
             </tr>
-            <tr >
+            <tr>
               <td><code>code_review</code></td>
-              <td>+88.3%</td><td>+582.9%</td><td>98.2%</td><td>94.2</td><td><span class="grade">A+</span></td>
+              <td>88.3%</td><td>+582.9%</td><td>98.2%</td><td>94.2</td><td><span class="grade">A+</span></td>
             </tr>
-            <tr >
+            <tr>
               <td><code>agent_long_output</code></td>
-              <td>+36.2%</td><td>+70.1%</td><td>98.1%</td><td>77.3</td><td><span class="grade">B</span></td>
+              <td>36.2%</td><td>+70.1%</td><td>98.1%</td><td>77.3</td><td><span class="grade">B</span></td>
             </tr>
-            <tr >
+            <tr>
               <td><code>agent_100</code></td>
-              <td>+60.4%</td><td>+382.7%</td><td>99.6%</td><td>69.4</td><td><span class="grade mid">C</span></td>
+              <td>60.4%</td><td>+382.7%</td><td>99.6%</td><td>69.4</td><td><span class="grade mid">C</span></td>
             </tr>
-            <tr >
+            <tr>
               <td><code>rag_chunks</code></td>
-              <td>+60.7%</td><td>+331.2%</td><td>94.3%</td><td>71.6</td><td><span class="grade mid">C</span></td>
+              <td>60.7%</td><td>+331.2%</td><td>94.3%</td><td>71.6</td><td><span class="grade mid">C</span></td>
             </tr>
-            <tr >
+            <tr>
               <td><code>agent_long_context</code></td>
-              <td>+60.3%</td><td>+381.8%</td><td>95.2%</td><td>70.8</td><td><span class="grade mid">C</span></td>
+              <td>60.3%</td><td>+381.8%</td><td>95.2%</td><td>70.8</td><td><span class="grade mid">C</span></td>
             </tr>
-            <tr >
+            <tr>
               <td><code>no_overlap</code></td>
-              <td>+15.1%</td><td>+17.0%</td><td>0.0%</td><td>12.0</td><td><span class="grade bad">F</span></td>
+              <td>15.1%</td><td>+17.0%</td><td>0.0%</td><td>12.0</td><td><span class="grade bad">F</span></td>
             </tr>
-            <tr >
+            <tr>
               <td><code>stress_adversarial</code></td>
-              <td>+33.2%</td><td>+52.1%</td><td>57.2%</td><td>64.2</td><td><span class="grade mid">D</span></td>
+              <td>33.2%</td><td>+52.1%</td><td>57.2%</td><td>64.2</td><td><span class="grade mid">D</span></td>
             </tr>
           </tbody>
         </table>
       </div>
     </div>
-    <p class="note">Sparser is better: the 122B-A10B MoE tops every shared-prefix table
-      (realistic_mixed 89.7, summarization 95.8) and the 35B-A3B beats the dense 9B. Size alone
-      is not the reason, the larger dense 27B trails the smaller 9B on every shared-prefix
-      workload, so what pays is skipping prefill the model would otherwise recompute.
-      <strong>Disclaimer:</strong> all scores are based on multiple benchmark runs on this hardware
-      (AMD Ryzen AI Halo) and depend on the hardware, environment, and model, the benchmark
-      may score better or worse elsewhere.</p>
+    <p class="note">Results depend on the model, hardware, and how much the prompts overlap. The table includes two controls: <code>no_overlap</code> and <code>stress_adversarial</code>. <a class="text-link" href="/docs/benchmark">See the method and scoring</a>.</p>
   </section>
 
-  <!-- ── 9 · where it runs ────────────────────────────────────────────── -->
   <section class="l-matrix" id="matrix">
     <div class="l-matrix-head">
-      <p class="overline">Platforms</p>
-      <h2 >Where it runs.</h2>
+      <h2>Where it runs</h2>
       <p class="section-sub">Toki Recur is pure Python over the llama-server HTTP API. It runs on any
         x86_64 or aarch64 device running Linux, macOS or Windows, with whatever GPU backend your
         llama-server build has.</p>
     </div>
-    <div class="os-cards">
-      <article class="os-card">
-        <span class="pill pill--ok">stable</span>
-        <p class="os-name">Linux</p>
-        <p class="os-arch">x86_64 · aarch64</p>
-        <ul><li>CUDA</li><li>ROCm</li><li>SYCL</li><li>OpenVINO</li><li>Vulkan</li><li>CPU</li></ul>
-      </article>
-      <article class="os-card">
-        <span class="pill pill--ok">stable</span>
-        <p class="os-name">macOS</p>
-        <p class="os-arch">x86_64 · arm64</p>
-        <ul><li>Metal</li><li>one universal build</li><li>CPU with -ngl 0</li></ul>
-      </article>
-      <article class="os-card">
-        <span class="pill pill--beta">beta</span>
-        <p class="os-name">Windows</p>
-        <p class="os-arch">x86_64 · aarch64</p>
-        <ul><li>CUDA</li><li>SYCL</li><li>Vulkan</li><li>ROCm/HIP</li><li>OpenVINO</li><li>CPU</li></ul>
-      </article>
-    </div>
-    <details>
-      <summary>Full backend matrix</summary>
+    <details open>
+      <summary>Platform and backend matrix</summary>
     <div class="l-matrix-scroll" tabindex="0" role="region" aria-label="Platform and backend matrix">
       <table>
         <thead>
@@ -533,28 +331,10 @@
       degrading to CPU.</p>
   </section>
 
-  <!-- ── 10 · the mascot ──────────────────────────────────────────────── -->
-  <section class="l-mascot" id="meet-toke">
-    <figure class="l-mascot-media">
-      <img src="/img/toki-bear-cut.webp?v=2" alt="toki the bear mascot, waving, wearing the Toki Recur recycling mark" width="760" height="891" loading="lazy">
-    </figure>
-    <div class="l-mascot-copy">
-      <span class="toke-tag">Mascot</span>
-      <h2>Meet toki.</h2>
-      <p>toki is the bear who recurs. He wears the recycle symbol because the whole
-        product is one idea: <em>don't recompute what you've already read.</em> Long system
-        prompts, RAG corpora, agent tool definitions — computed once, then read from cache
-        on later requests that share the prefix.</p>
-      <p>Cache reuse is the boring superpower underneath every fast local model.</p>
-    </div>
-  </section>
-
-  <!-- ── 11 · quick start ─────────────────────────────────────────────── -->
   <section class="l-quick" id="quickstart">
     <div class="l-quick-head">
-      <p class="overline">Install</p>
-      <h2 >Install and run.</h2>
-      <p class="section-sub">Nothing is preinstalled. Clone, run the installer, pull one model, open the launcher.</p>
+      <h2>Install and run</h2>
+      <p class="section-sub">Use Bash on macOS or Linux, or PowerShell on Windows. Python 3.10+ is required. The installer sets up Toki and llama-server for your user without downloading model weights.</p>
     </div>
     <div class="quick-layout">
       <div class="quick-main">
@@ -563,67 +343,47 @@
           <button type="button" class="quick-tab" id="qt-win" role="tab" aria-selected="false" aria-controls="qp-win" tabindex="-1">Windows</button>
         </div>
         <div class="quick-panel table-wrap" id="qp-unix" role="tabpanel" aria-labelledby="qt-unix" tabindex="0">
-          <pre class="code"><code>git clone https://github.com/lhadzic377-netizen/TokiRecur.git
-cd TokiRecur
-./install.sh
-toki model pull Qwen/Qwen3-4B-GGUF --use
-toki</code></pre>
+          <pre class="code"><code>(installer=$(mktemp) &amp;&amp; trap 'rm -f -- "$installer"' EXIT &amp;&amp; curl -fsSL https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/scripts/install-curl.sh -o "$installer" &amp;&amp; bash "$installer")</code></pre>
         </div>
         <div class="quick-panel table-wrap" id="qp-win" role="tabpanel" aria-labelledby="qt-win" tabindex="0" hidden>
-          <pre class="code"><code>git clone https://github.com/lhadzic377-netizen/TokiRecur.git
-cd TokiRecur
-install.bat
-toki model pull Qwen/Qwen3-4B-GGUF --use
-toki</code></pre>
+          <pre class="code"><code>&amp; ([scriptblock]::Create((Invoke-RestMethod -ErrorAction Stop 'https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/install.ps1')))</code></pre>
         </div>
+        <p class="note">Then download and start a small model:</p>
+        <pre class="code"><code>toki model pull Qwen/Qwen3-0.6B-GGUF --name qwen3-small --use
+toki tui</code></pre>
       </div>
       <aside class="quick-side">
         <div class="l-quick-update">
           <div class="l-quick-update-copy">
-            <p class="code-label">Updating an existing checkout</p>
-            <p>Pull the latest source and re-run the installer. It replaces the CLI in place; your models, weights and config stay on disk.</p>
+            <p class="code-label">Updating an existing install</p>
+            <p>Run the installer again. It verifies the new CLI before switching to it and leaves your backend, models, and running sessions alone.</p>
           </div>
           <dl class="l-quick-update-cmds">
             <div>
-              <dt>macOS / Linux</dt>
-              <dd><code>git pull &amp;&amp; ./install.sh</code></dd>
+              <dt>Check the installed version</dt>
+              <dd><code>toki --version</code></dd>
             </div>
             <div>
-              <dt>Windows</dt>
-              <dd><code>git pull &amp;&amp; install.bat</code></dd>
+              <dt>If Toki is not on PATH</dt>
+              <dd>Use the executable path printed by the installer.</dd>
             </div>
           </dl>
         </div>
-        <p class="note">Supported today: x86_64 and arm64 Linux and macOS are stable; Windows is
-          beta. GPU support depends on the llama-server backend you install. The
-          <a href="/docs/">docs</a> have the full platform and backend matrix. Optional
-          systemd/launchd daemon mode is included. The macOS/Linux installer runs behind a
-          yellow progress bar while the real output still streams live.</p>
+        <p class="note"><a class="text-link" href="/docs/install">Full installation guide</a>, including prerequisites and GPU setup.</p>
       </aside>
     </div>
   </section>
 
-  <!-- ── 12 · the close ───────────────────────────────────────────────── -->
-  <section class="l-close" id="close">
-    <div class="l-close-copy">
-      <p class="overline">Before you install</p>
-      <h2 class="reveal">Your server. Your cache.<br>Your tokens.</h2>
-      <p class="l-close-note reveal"><strong>Some models work, some need a tweak.</strong> <code>toki model pull</code> accepts any public GGUF repo, so whether a given model works depends on the model, the quant, and your hardware. Some boot clean; others need a chat-template swap, a smaller context, or a different quant. Failures get fixed and feed the next release. Tested on five machines, not a hardware matrix: AMD Strix Halo, M2, i7-8650U, Core Ultra 155U, GTX 1650 Mobile.</p>
-      <div class="cta reveal">
-        <a class="btn primary" href="https://github.com/lhadzic377-netizen/TokiRecur" target="_blank" rel="noopener">Get it on GitHub
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="16" height="16" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
-        </a>
-        <a class="btn ghost glass-surface" href="/docs/" data-distortion-scale="-140" data-displace="0.4">Read the docs</a>
-      </div>
+  <section class="l-close" id="close" aria-labelledby="models-title">
+    <div>
+      <h2 id="models-title">Choosing a model</h2>
+      <p class="section-sub"><code>toki model pull</code> accepts public GGUF repositories. Whether a model fits depends on its quantization, your available memory, and the context length. If a model fails to start, try a smaller context or quantization first.</p>
+      <a class="text-link" href="/docs/quickstart">Read the quick start</a>
     </div>
-    <aside class="l-close-card reveal" aria-label="Install command">
-      <p class="code-label">Start here</p>
-      <pre class="code"><code>git clone \
-  https://github.com/lhadzic377-netizen/TokiRecur.git
-cd TokiRecur
-./install.sh</code></pre>
-      <p class="l-close-hint">macOS and Linux. On Windows, run <code>install.bat</code>.</p>
-    </aside>
+    <figure class="l-mascot" id="meet-toke">
+      <img src="/img/toki-bear-cut.webp" alt="Toki the bear, wearing the Toki Recur recycling mark" width="760" height="891" loading="lazy">
+      <figcaption>Toki the bear</figcaption>
+    </figure>
   </section>
 
 </main>
@@ -663,23 +423,7 @@ cd TokiRecur
 </footer>
 
 <script src="/app.js?v=15" defer></script>
-<script src="/mechanism.js?v=1" defer></script>
-<script src="/motion.js?v=1" defer></script>
-<script src="/tui.js?v=33" defer></script>
-<script src="/splash-cursor.js" defer
-        data-splash-cursor
-        data-rainbow="false" data-color-speed="1" data-intensity="1"
-        data-size="1" data-force="1" data-swirl="3" data-trail="1"
-        data-momentum="1" data-shading="1" data-glow="0"
-        data-quality="high" data-click-splash="true" data-intro="true"
-        data-contained="false"></script>
+<script src="/tui.js" defer></script>
 <script src="/components.js" defer></script>
-<script src="/liquid-chrome.js" defer
-        data-liquid-chrome="#hero-chrome" data-color="#ffd60f"
-        data-speed="0.2" data-amplitude="0.3" data-frequency-x="3"
-        data-frequency-y="3" data-detail="4" data-thickness="1"
-        data-depth="1" data-roughness="0.3" data-exposure="1"
-        data-ripple-strength="1" data-ripple-size="1" data-tilt="1"
-        data-intro="true"></script>
 </body>
 </html>

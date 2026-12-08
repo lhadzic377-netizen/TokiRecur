@@ -46,7 +46,7 @@ from ..ctl import (
     vision_status,
     write_client_mode,
 )
-from ..launch_catalog import LAUNCH_APPS, configured_provider_model, unavailable_reason
+from ..launch_catalog import LAUNCH_APPS, LaunchApp, configured_provider_model, unavailable_reason
 from . import _cleanup as _tui_cleanup
 from . import art, brand
 
@@ -99,11 +99,11 @@ Screen {
 
 #footer {
     dock: bottom;
-    height: 1;
+    height: 2;
     background: $background;
     color: $muted;
     border-top: round $border-hi;
-    padding: 0 1;
+    padding: 0;
 }
 """
 
@@ -207,8 +207,11 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
         # The effort the pinned model is served at (None = the model's own).
         self.pinned_effort: str | None = None
         self._statuses: dict[str, Any] = {}
+        self._status_poll_lock = threading.Lock()
         self._error: str | None = None
         self._launching: str | None = None
+        self._client_status: dict[str, tuple[str | None, str | None]] = {}
+        self._client_poll_lock = threading.Lock()
         self._client_modes: dict[str, str] = {}
         # Per-(model, field) marker for restart-required settings that
         # were just committed but whose live value hasn't caught up yet.
@@ -223,13 +226,19 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
         # The palette is read now, not when this module was imported:
         # the theme may have been switched since.
         _retheme(self)
-        self.specs = load_registry()
+        try:
+            self.specs = load_registry()
+        except (OSError, ValueError) as exc:
+            self._error = str(exc)
         self.variants = _model_variants(self.specs)
-        if not self.specs:
-            self._error = "no models in registry — run `toki model list`"
+        if not self.specs and not self._error:
+            self._error = "No models installed. Try `toki model pull --help`."
         self._refresh_pinned()
         self._client_modes = read_client_modes()
         self.set_interval(3.0, self._poll_statuses_bg)
+        self._poll_statuses_bg()
+        self.set_interval(10.0, self._poll_clients_bg)
+        self._poll_clients_bg()
         # install.sh writes this marker before killing any running toki.
         # If we got here with the marker still on disk, our process
         # somehow survived the pgrep (a wrapper script, a tmux session
@@ -299,6 +308,8 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
                     "llama": st["llama"]["reachable"],
                     "daemon": st["daemon"]["reachable"],
                     "ctx": st["llama"].get("slot_ctx") or spec.ctx_size,
+                    "vision": vision_status(spec),
+                    "missing": model_file_missing(spec),
                 }
             except Exception:
                 statuses[spec.name] = {}
@@ -308,26 +319,49 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
         """Synchronous poll (tests and the worker's apply step)."""
         self._apply_statuses(self._collect_statuses())
 
-    @work(thread=True, exclusive=True, group="status-poll")
-    def _poll_statuses_bg(self) -> None:
-        """Poll off the event loop; apply on it.
-
-        ``exclusive=True`` means a slow probe (a model still booting)
-        is replaced by the next tick instead of piling up.
-        """
-        try:
-            statuses = self._collect_statuses()
-        except Exception:
+    @work(thread=True, group="client-probes")
+    def _poll_clients_bg(self) -> None:
+        if not self._client_poll_lock.acquire(blocking=False):
             return
         try:
+            statuses = {
+                app.client: (
+                    unavailable_reason(app),
+                    configured_provider_model(app.client) if app.protocol == "anthropic" else None,
+                )
+                for app in LAUNCH_APPS
+            }
+            self.call_from_thread(self._apply_client_status, statuses)
+        except RuntimeError:
+            pass  # The app shut down while the worker was running.
+        finally:
+            self._client_poll_lock.release()
+
+    def _apply_client_status(self, statuses: dict[str, tuple[str | None, str | None]]) -> None:
+        if statuses != self._client_status:
+            self._client_status = statuses
+            self._refresh += 1
+
+    @work(thread=True, group="status-poll")
+    def _poll_statuses_bg(self) -> None:
+        """Skip ticks while a blocking HTTP poll is still running."""
+        if not self._status_poll_lock.acquire(blocking=False):
+            return
+        try:
+            statuses = self._collect_statuses()
             self.call_from_thread(self._apply_statuses, statuses)
         except Exception:
             # The app exited while the probe was in flight.
             pass
+        finally:
+            self._status_poll_lock.release()
 
     def _apply_statuses(self, statuses: dict[str, dict[str, Any]]) -> None:
         now = time.monotonic()
         changed = False
+        statuses_changed = any(
+            self._statuses.get(name) != state for name, state in statuses.items()
+        )
         self._statuses.update(statuses)
         # Clear any restart markers that have landed: the live value
         # agrees with the registry now, OR the 8 s hard ceiling expired
@@ -353,13 +387,17 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
         # Live values change when llama-server boots/restarts; the
         # settings row cache must reflect that, otherwise we'd render
         # stale "live: 8192" forever.
-        if changed:
+        if changed or statuses_changed:
             invalidate_settings_rows()
-        self._refresh += 1
+            self._refresh += 1
 
     def watch__refresh(self, _: int) -> None:
         self.pane.update(self._render())
         self.footer.update(self._render_help())
+
+    def on_resize(self) -> None:
+        if hasattr(self, "pane"):
+            self._refresh += 1
 
     # ── Actions ────────────────────────────────────────────────────────
 
@@ -936,7 +974,9 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
             return f"{name}: the model file is gone ({gguf})"
         return None
 
-    async def action_launch(self) -> None:
+    def action_launch(self) -> None:
+        if self._launching is not None:
+            return
         if self.focus_pane == "settings":
             self.action_edit_setting()
             return
@@ -956,33 +996,34 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
         if needs_model and not self.pinned:
             self.notify("pin a model before launching this client", timeout=3, severity="warning")
             return
-        reason = unavailable_reason(app)
-        if reason is not None:
-            self.notify(f"{app.title}: {reason}", timeout=4, severity="warning")
-            return
         model = self.pinned if needs_model else None
-        missing = self._missing_file_reason(model)
-        if missing:
-            self.notify(missing, timeout=6, severity="error")
-            return
-        if self._on_launch is not None:
-            self._launching = app.title
-            self._refresh += 1
-            try:
-                request = await asyncio.to_thread(
-                    self._on_launch, app.interface, app.client, model
-                )
-            except (KeyError, FileNotFoundError, OSError, RuntimeError, ValueError) as e:
-                self._launching = None
-                self._refresh += 1
-                self.notify(f"launch failed: {e}", timeout=6, severity="error")
+        self._launching = app.title
+        self._refresh += 1
+        self._launch_selection(app, model)
+
+    @work(group="launch")
+    async def _launch_selection(self, app: LaunchApp, model: str | None) -> None:
+        try:
+            reason = await asyncio.to_thread(unavailable_reason, app)
+            if reason is not None:
+                self.notify(f"{app.title}: {reason}", timeout=4, severity="warning")
                 return
+            missing = await asyncio.to_thread(self._missing_file_reason, model)
+            if missing:
+                self.notify(missing, timeout=6, severity="error")
+                return
+            if self._on_launch is not None:
+                request = await asyncio.to_thread(self._on_launch, app.interface, app.client, model)
+            else:
+                request = {"interface": app.interface, "client": app.client, "model": model}
+        except (KeyError, OSError, RuntimeError, ValueError) as exc:
+            self.notify(f"launch failed: {exc}", timeout=6, severity="error")
+            return
+        finally:
             self._launching = None
             self._refresh += 1
-            if request is not None:
-                self.exit(request)
-        else:
-            self.exit({"interface": app.interface, "client": app.client, "model": model})
+        if request is not None:
+            self.exit(request)
 
     def action_public_server(self) -> None:
         """Offer the pinned model's daemon at a public HTTPS origin.
@@ -1018,24 +1059,23 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
     def _render(self) -> Text:
         # The pane fills the screen (padding: 0); reserve a 1-col right
         # buffer so chips don't kiss the screen edge.
-        width = max(24, self.size.width - 1)
+        width = max(1, self.size.width - 1)
         if self.focus_pane == "models":
             lines = self._render_models(width)
         elif self.focus_pane == "settings":
             lines = self._render_settings(width)
         else:
             lines = self._render_launchers(width)
-            wordmark = _render_wordmark()
-            lettering = brand.label(self._GUT)
-            if lettering is not None:
-                # GTA VI says its name under the wordmark.
-                wordmark = wordmark + [lettering]
-            if art.THEME == "gta6":
-                # GTA VI gets its horizon; the other themes are the
-                # wordmark on its own.
-                wordmark = wordmark + [_horizon(width)]
-            lines = wordmark + lines
-        status = self._render_status(width)
+            if self.size.width < 72 or self.size.height < 26:
+                wordmark = [Text(self._GUT + "TOKI RECUR", style=f"bold {art.YELLOW}")]
+            else:
+                wordmark = _render_wordmark()
+                lettering = brand.label(self._GUT)
+                if lettering is not None:
+                    wordmark.append(lettering)
+                if art.THEME == "gta6":
+                    wordmark.append(_horizon(width))
+            lines = wordmark + [self._render_status(width)] + lines
         # Compose a single Text from the per-line Text parts using
         # append_text, which avoids the previous `body.append(str(ln))`
         # round-trip (serialize → re-parse) that caused input lag.
@@ -1044,14 +1084,16 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
         for ln in lines:
             if not first:
                 body.append("\n")
-            body.append_text(ln)
+            # Don't let long model or client names push the selection
+            # below the terminal fold.
+            clipped = ln.copy()
+            clipped.truncate(width, overflow="ellipsis")
+            body.append_text(clipped)
             first = False
-        body.append("\n\n")
-        body.append_text(status)
         return body
 
     def _render_status(self, width: int) -> Text:
-        """One-line footer: pinned model + backend dots + key hint."""
+        """One-line stack summary above the launcher list."""
         line = Text(self._GUT, end="")
         if self._error:
             # The error was being computed and shown to nobody: a person
@@ -1066,11 +1108,15 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
             llama = st.get("llama")
             daemon = st.get("daemon")
             if llama is not None:
-                line.append("  llama ", style="dim")
-                line.append("●", style=art.GREEN if llama else art.RED)
+                line.append("  Model ", style="dim")
+                line.append("ready" if llama else "offline", style=art.GREEN if llama else art.RED)
             if daemon is not None:
-                line.append("  daemon ", style="dim")
-                line.append("●", style=art.GREEN if daemon else art.RED)
+                line.append("  Daemon ", style="dim")
+                line.append(
+                    "ready" if daemon else "offline", style=art.GREEN if daemon else art.RED,
+                )
+            if llama is None and daemon is None:
+                line.append("  checking stack…", style="dim")
         else:
             line.append("no model pinned", style="dim")
         from .. import tap
@@ -1078,14 +1124,16 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
         if tap.is_enabled():
             line.append("    ", style="dim")
             line.append("● rec", style=f"bold {art.RED}")
-        line.append("    ", style="dim")
-        line.append("1-9 jump · m mode · p public · ctrl+t rec · enter launch · esc quit",
-                    style="dim")
         return line
 
     def _render_launchers(self, width: int) -> list[Text]:
-        out: list[Text] = []
-        visible = max(3, min(len(LAUNCH_APPS), max(3, self.size.height - 13)))
+        selected = min(self.launch_idx + 1, len(LAUNCH_APPS))
+        position = "Public server" if self.launch_idx == len(LAUNCH_APPS) else (
+            f"{selected:02d}/{len(LAUNCH_APPS):02d}"
+        )
+        out = [Text(f"{self._GUT}Launch a client  {position}", style=art.MUTED)]
+        reserve = 12 if self.size.width < 72 or self.size.height < 26 else 20
+        visible = min(len(LAUNCH_APPS), max(1, self.size.height - reserve))
         start = max(0, min(self.launch_idx - visible // 2, len(LAUNCH_APPS) - visible))
         end = start + visible
         if start:
@@ -1093,10 +1141,10 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
         for i in range(start, end):
             app = LAUNCH_APPS[i]
             active = i == self.launch_idx
-            chip = f"({self.pinned})" if app.model_binding and self.pinned else ""
+            reason, provider_model = self._client_status.get(app.client, (None, None))
+            chip = f"({self.pinned})" if active and app.model_binding and self.pinned else ""
             if not chip and app.protocol == "anthropic":
-                model = configured_provider_model(app.client)
-                chip = f"({model})" if model else "(Anthropic API)"
+                chip = f"({provider_model})" if provider_model else "(Anthropic API)"
             mode_tag = ""
             if app.protocol == "anthropic":
                 mode_tag = " · Anthropic API"
@@ -1106,7 +1154,6 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
                     " · daemon" if app.client in DAEMON_ONLY_CLIENTS
                     else f" · {mode}"
                 )
-            reason = unavailable_reason(app)
             if active:
                 row = Text(self._GUT, end="")
                 row.append("▌ ", style=f"bold {art.YELLOW}")
@@ -1213,7 +1260,12 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
             # the model would refuse to start at all, so toki runs it
             # text-only. Say which it is, rather than promising images
             # the model cannot read.
-            vision_state, vision_reason = vision_status(spec)
+            if isinstance(self, LauncherApp):
+                vision_state, vision_reason = st.get("vision", ("", ""))
+                gone = st.get("missing", False)
+            else:
+                vision_state, vision_reason = vision_status(spec)
+                gone = model_file_missing(spec)
             vision_ok = vision_state == "vision"
             vision_bad = vision_state == "no-projector" and bool(mmproj)
             vision_text_only = vision_state == "text-only"
@@ -1228,7 +1280,6 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
             # keeps the row - the weights may come back - but the person
             # has to be told, or they pin it and watch a launch fail with
             # a message about a port.
-            gone = model_file_missing(spec)
 
             row = Text(self._GUT, end="")
             if focus:
@@ -1408,12 +1459,18 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
         if self._launching:
             return Text(self._GUT + "⟳ starting/selecting model …", style=art.YELLOW)
         if self.focus_pane == "models":
-            hint = "↑/↓ choose · enter pin · ← back · esc quit"
+            hint = "↑/↓ Choose  Enter pin  Esc back"
         elif self.focus_pane == "settings":
-            hint = "↑/↓ field · enter edit · esc back · q quit"
+            hint = "↑/↓ Field  Enter edit  Esc back"
+        elif self.size.width < 76:
+            hint = "↑/↓ Move  Enter launch  Tab model  S settings"
         else:
-            hint = "1-9 jump · ↑/↓ navigate · enter launch · s settings · p public · esc quit"
-        return Text(self._GUT + hint, style="dim")
+            hint = "↑/↓ Move  Enter launch  Tab model  S settings  M mode  P public"
+            if self.size.width >= 90:
+                hint += "  1–9 jump  Esc quit"
+        line = Text(self._GUT + hint, style="dim")
+        line.truncate(max(1, self.size.width - 1), overflow="ellipsis")
+        return line
 
 
 def _render_wordmark() -> list[Text]:
@@ -2451,9 +2508,14 @@ def run():
     # OS signal arrives. Defensive cleanup runs via atexit + signal
     # handlers so the user's keystrokes stay visible after `toki`
     # quits.
-    _tui_cleanup.install()
+    from ._terminal import terminal_profile
+
     app = LauncherApp(on_launch=on_launch)
-    request = app.run()
+    try:
+        _tui_cleanup.install()
+        request = app.run() if terminal_profile().mouse else app.run(mouse=False)
+    finally:
+        _tui_cleanup.finish()
     if request is None:
         return 0
     return _execute_launch(request)

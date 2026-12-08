@@ -6,6 +6,40 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-08
+
+### Added
+- One-line per-user installers for Bash and PowerShell. Both install the
+  CLI and verify a compatible llama-server without downloading weights,
+  installing Torch, starting services, or editing client configurations.
+- `toki model pull --revision` pins the exact Hub commit. Pulls validate
+  the required GGUF files before registration and can resume interrupted
+  HTTP transfers with the supported Hub versions.
+
+### Changed
+- Repeat installs stage and verify a new CLI before replacing its
+  launcher. Existing backends and running sessions are left alone.
+- The Textual launcher moves slow probes and launch checks off its input
+  loop. Capable Windows consoles use keyboard-first mode; `TOKI_CLI=1`
+  remains available. The Windows freeze workaround has not been verified
+  in a native console.
+- Terminal and browser chat can stop a stream without saving the partial
+  reply. Compare and metrics show clearer outcomes, and browser chat
+  preserves the unsent draft when reconnecting.
+- The website quick start, installation guide, and reference docs reflect
+  the new installer, model pull, and terminal behavior.
+
+### Fixed
+- Concurrent model pulls no longer lose each other's registry entries or
+  allocate the same ports.
+- Backend installs validate published digests when available and probe the
+  staged binary before replacement. Explicit GPU requests do not silently
+  downgrade to CPU.
+- CPU builds can start on GPU-equipped hosts without an offload override.
+  Backend status recognizes current llama.cpp model aliases.
+- The daemon uses the measured slot context and reports overlong chat
+  requests as HTTP 413 with `context_length_exceeded`.
+
 ## [0.3.26] - 2026-11-26
 
 ### Added

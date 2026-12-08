@@ -19,8 +19,9 @@ from tokirecur import ctl
 class _Server:
     """A server on a port that answers /health and lists a model."""
 
-    def __init__(self, model_id: str | None):
+    def __init__(self, model_id: str | None, aliases: tuple[str, ...] = ()):
         self.model_id = model_id
+        self.aliases = aliases
         self._httpd = None
 
     def __enter__(self):
@@ -35,7 +36,7 @@ class _Server:
                     body = b'{"status":"ok"}'
                 elif self.path.rstrip("/") == "/v1/models":
                     data = (
-                        [{"id": outer.model_id, "object": "model"}]
+                        [{"id": outer.model_id, "object": "model", "aliases": outer.aliases}]
                         if outer.model_id
                         else []
                     )
@@ -89,6 +90,16 @@ def test_the_model_serving_its_own_weights_is_running():
     with _Server("mine-Q4_K_M") as server:
         spec = _spec(server.port)
         assert ctl.llama_reachable(spec) is True
+
+
+def test_current_llama_server_can_report_the_weights_as_an_alias():
+    with _Server("default", ("default", "mine", "mine-Q4_K_M")) as server:
+        assert ctl.llama_reachable(_spec(server.port)) is True
+
+
+def test_the_shared_default_alias_does_not_match_other_weights():
+    with _Server("default", ("default", "another-model")) as server:
+        assert ctl.llama_reachable(_spec(server.port)) is False
 
 
 def test_a_server_that_will_not_say_is_given_the_benefit_of_the_doubt():

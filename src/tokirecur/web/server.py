@@ -14,15 +14,16 @@ import json
 import logging
 import os
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Coroutine
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 import httpx
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, ValidationError
 
 from tokirecur import cache_prompt_enabled
 
@@ -38,6 +39,17 @@ DEFAULT_DAEMON_URL = "http://127.0.0.1:8787"
 DEFAULT_PORT = 7777
 
 STATIC_DIR = Path(__file__).parent / "static"
+
+
+class ChatTurn(BaseModel):
+    mode: Literal["raw", "cached", "compare"] = "raw"
+    prompt: str = ""
+    system: str | None = None
+    max_tokens: int = Field(2048, ge=1, le=8192)
+    temperature: float = Field(0.0, ge=0, le=2)
+    history: list[dict] = Field(default_factory=list)
+    session_id: str | None = None
+    auth_token: str | None = None
 
 
 def _parse_prometheus_metrics(text: str) -> dict:
@@ -229,17 +241,17 @@ def web_variables() -> dict[str, str]:
         "--border-strong": "BORDER_HI",
         "--text-primary": "TEXT",
         "--text-secondary": "MUTED",
-        "--text-tertiary": art.shade("MUTED", "BG", 0.4),
+        "--text-tertiary": art.shade("MUTED", "TEXT", 0.15),
         "--accent": "YELLOW",
         "--accent-soft": "AMBER",
         "--raw": "RED",
-        "--raw-soft": art.shade("RED", "BG", 0.18),
+        "--raw-soft": art.shade("BG", "RED", 0.18),
         "--cached": "GREEN",
-        "--cached-soft": art.shade("GREEN", "BG", 0.18),
+        "--cached-soft": art.shade("BG", "GREEN", 0.18),
         "--compare": "PURPLE",
-        "--compare-soft": art.shade("PURPLE", "BG", 0.18),
-        "--user": "AMBER",
-        "--user-soft": art.shade("AMBER", "BG", 0.18),
+        "--compare-soft": art.shade("BG", "PURPLE", 0.18),
+        "--user": art.shade("AMBER", "TEXT", 0.35),
+        "--user-soft": art.shade("BG", "AMBER", 0.18),
     }
 
 
@@ -495,35 +507,36 @@ def create_web_app(
                 except Exception:
                     await websocket.send_json({"type": "error", "message": "invalid JSON"})
                     continue
-                mode = payload.get("mode", "raw")
-                prompt = payload.get("prompt", "").strip()
-                system = payload.get("system") or None
-                max_tokens = int(payload.get("max_tokens", 2048))
-                temperature = float(payload.get("temperature", 0.0))
-                history = payload.get("history", [])
-                session_id = payload.get("session_id") or None
+                if isinstance(payload, dict) and payload.get("type") == "abort":
+                    continue  # Stop arrived after the previous turn completed.
+                try:
+                    turn = ChatTurn.model_validate(payload)
+                except ValidationError:
+                    await websocket.send_json({"type": "error", "message": "Invalid chat request."})
+                    continue
+                prompt = turn.prompt.strip()
                 # The server uses its own configured credential for
-                # daemon calls — the client-supplied token is ignored
-                # (and never sent over the socket anymore). When the web
+                # daemon calls — the client-supplied token is ignored.
+                # When the web
                 # UI runs with no token of its own, fall back to the
                 # legacy client-supplied token so existing setups keep
                 # working.
-                auth_token = web_token or (payload.get("auth_token") or None)
+                auth_token = web_token or turn.auth_token
                 if not prompt:
                     await websocket.send_json({"type": "error", "message": "empty prompt"})
                     continue
 
-                if mode == "compare":
+                if turn.mode == "compare":
                     await _do_compare(
-                        websocket, prompt, system, max_tokens, temperature, history,
-                        session_id=session_id, auth_token=auth_token,
+                        websocket, prompt, turn.system, turn.max_tokens, turn.temperature,
+                        turn.history, session_id=turn.session_id, auth_token=auth_token,
                         raw_url=app.state.raw_url, daemon_url=app.state.daemon_url,
                     )
                 else:
                     await _do_single(
-                        websocket, prompt, system, max_tokens, temperature, history,
-                        mode=mode,
-                        session_id=session_id, auth_token=auth_token,
+                        websocket, prompt, turn.system, turn.max_tokens, turn.temperature,
+                        turn.history, mode=turn.mode,
+                        session_id=turn.session_id, auth_token=auth_token,
                         raw_url=app.state.raw_url,
                         daemon_url=app.state.daemon_url,
                     )
@@ -703,11 +716,30 @@ async def _watch_abort(websocket: WebSocket, cancelled: asyncio.Event) -> None:
                 msg = json.loads(raw)
             except Exception:
                 continue
-            if msg.get("type") == "abort":
+            if isinstance(msg, dict) and msg.get("type") == "abort":
                 cancelled.set()
                 return
     except WebSocketDisconnect:
         cancelled.set()
+
+
+async def _stream_until_abort(
+    exchange: Coroutine[Any, Any, None], cancelled: asyncio.Event,
+) -> bool:
+    """Cancel the HTTP exchange while waiting for headers or an SSE chunk."""
+    stream = asyncio.create_task(exchange)
+    stop = asyncio.create_task(cancelled.wait())
+    try:
+        await asyncio.wait((stream, stop), return_when=asyncio.FIRST_COMPLETED)
+        if stop.done():
+            return True
+        await stream
+        return False
+    finally:
+        for task in (stream, stop):
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(stream, stop, return_exceptions=True)
 
 
 async def _do_single(
@@ -748,7 +780,7 @@ async def _do_single(
         daemon_url=daemon_url,
         session_id=session_id,
     )
-    auth_hdrs = _token_headers(auth_token)
+    auth_hdrs = _token_headers(auth_token) if mode == "cached" else {}
     started = time.perf_counter()
     first_token_at: float | None = None
     text_chunks: list[str] = []
@@ -759,51 +791,53 @@ async def _do_single(
     aborted = False
     cancelled = asyncio.Event()
     watcher = asyncio.create_task(_watch_abort(ws, cancelled))
+
+    async def exchange() -> None:
+        nonlocal first_token_at, usage, cached_metadata, error_msg
+        async with httpx.AsyncClient(timeout=180.0) as client:
+            async with client.stream(
+                "POST",
+                endpoint,
+                json=payload,
+                headers=auth_hdrs,
+            ) as r:
+                if r.status_code != 200:
+                    body = await r.aread()
+                    error_msg = (
+                        f"upstream {r.status_code}: "
+                        f"{body[:200].decode('utf-8', errors='replace')}"
+                    )
+                    logger.warning(
+                        "upstream %s returned %d: %s",
+                        endpoint, r.status_code, body[:200],
+                    )
+                else:
+                    async for ev in _iter_sse_chunks(r):
+                        if "content" in ev:
+                            if first_token_at is None:
+                                first_token_at = time.perf_counter()
+                            text_chunks.append(ev["content"])
+                            await ws.send_json({"type": "token", "content": ev["content"]})
+                        elif "reasoning" in ev:
+                            # Forwarded as its own WS event so the
+                            # client can render it collapsed while
+                            # the answer streams.
+                            reasoning_chunks.append(ev["reasoning"])
+                            await ws.send_json(
+                                {"type": "reasoning", "content": ev["reasoning"]}
+                            )
+                        else:
+                            usage = ev.get("usage") or usage
+                            cached_metadata = ev.get("cache") or cached_metadata
+
     try:
-        try:
-            async with httpx.AsyncClient(timeout=180.0) as client:
-                async with client.stream(
-                    "POST",
-                    endpoint,
-                    json=payload,
-                    headers=auth_hdrs,
-                ) as r:
-                    if r.status_code != 200:
-                        body = await r.aread()
-                        error_msg = (
-                            f"upstream {r.status_code}: "
-                            f"{body[:200].decode('utf-8', errors='replace')}"
-                        )
-                        logger.warning(
-                            "upstream %s returned %d: %s",
-                            endpoint, r.status_code, body[:200],
-                        )
-                    else:
-                        async for ev in _iter_sse_chunks(r):
-                            if cancelled.is_set():
-                                aborted = True
-                                break
-                            if "content" in ev:
-                                if first_token_at is None:
-                                    first_token_at = time.perf_counter()
-                                text_chunks.append(ev["content"])
-                                await ws.send_json({"type": "token", "content": ev["content"]})
-                            elif "reasoning" in ev:
-                                # Forwarded as its own WS event so the
-                                # client can render it collapsed while
-                                # the answer streams.
-                                reasoning_chunks.append(ev["reasoning"])
-                                await ws.send_json(
-                                    {"type": "reasoning", "content": ev["reasoning"]}
-                                )
-                            else:
-                                usage = ev.get("usage") or usage
-                                cached_metadata = ev.get("cache") or cached_metadata
-        except Exception as e:  # noqa: BLE001
-            logger.exception("stream error to %s", endpoint)
-            error_msg = f"{type(e).__name__}: {e}"
+        aborted = await _stream_until_abort(exchange(), cancelled)
+    except Exception as e:  # noqa: BLE001
+        logger.exception("stream error to %s", endpoint)
+        error_msg = f"{type(e).__name__}: {e}"
     finally:
         watcher.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
 
     elapsed_ms = (time.perf_counter() - started) * 1000.0
     ttft_ms = (
@@ -820,9 +854,8 @@ async def _do_single(
         metrics["prompt_tokens"] = usage["prompt_tokens"]
 
     if error_msg:
-        # Send the error so the client renders a useful message, then a
-        # synthetic `done` so the busy state is cleared.
-        await ws.send_json({"type": "error", "message": error_msg})
+        # A single terminal frame keeps an error from releasing the
+        # composer before a second frame from the old turn arrives.
         done_msg: dict = {
             "type": "done",
             "mode": mode,
@@ -890,7 +923,9 @@ async def _do_compare(
         error_msg: str | None = None
         aborted = False
         auth_hdrs = _token_headers(token)
-        try:
+
+        async def exchange() -> None:
+            nonlocal first_token_at, usage, cache, error_msg
             async with httpx.AsyncClient(timeout=180.0) as client:
                 async with client.stream("POST", endpoint, json=payload, headers=auth_hdrs) as r:
                     if r.status_code != 200:
@@ -901,9 +936,6 @@ async def _do_compare(
                         )
                     else:
                         async for ev in _iter_sse_chunks(r):
-                            if cancelled.is_set():
-                                aborted = True
-                                break
                             if "content" in ev:
                                 if first_token_at is None:
                                     first_token_at = time.perf_counter()
@@ -916,6 +948,9 @@ async def _do_compare(
                             else:
                                 usage = ev.get("usage") or usage
                                 cache = ev.get("cache") or cache
+
+        try:
+            aborted = await _stream_until_abort(exchange(), cancelled)
         except Exception as e:  # noqa: BLE001
             error_msg = f"{label}: {type(e).__name__}: {e}"
         elapsed_ms = (time.perf_counter() - started) * 1000.0
@@ -983,6 +1018,11 @@ async def _do_compare(
         )
     finally:
         watcher.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
+
+    if cached_aborted or raw_aborted:
+        await ws.send_json({"type": "summary", "aborted": True})
+        return
 
     # HONEST summary: if cached failed, don't fake a speedup.
     if cached_err or not cached_text:

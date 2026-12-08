@@ -4,11 +4,18 @@ Uses Textual's `run_test` to drive the app headlessly. We mock the
 `DaemonClient` so we don't need a live backend.
 """
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from tokirecur.tui.app import TokiApp
+from tokirecur.tui.history import load
+
+
+@pytest.fixture(autouse=True)
+def isolate_history(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
 
 
 def _mock_client():
@@ -49,6 +56,87 @@ def _mock_client():
 
 
 class TestTokiApp:
+    @pytest.mark.asyncio
+    async def test_compact_metrics_toggle_and_resize(self):
+        with patch("tokirecur.tui.app.DaemonClient", return_value=_mock_client()):
+            app = TokiApp()
+            async with app.run_test(size=(64, 24)) as pilot:
+                assert not app.sidebar.display
+                assert not app.info.display
+                await pilot.press("f2")
+                assert app.info.display
+                await pilot.resize_terminal(120, 34)
+                await pilot.press("f2")
+                assert app.sidebar.display
+                assert not app.info.display
+                await pilot.resize_terminal(64, 24)
+                await pilot.pause()
+                assert app.info.display
+
+    @pytest.mark.asyncio
+    async def test_escape_closes_active_stream_and_keeps_partial_out_of_history(self):
+        client = _mock_client()
+        reading = asyncio.Event()
+        closed = asyncio.Event()
+        quick_stream = client.chat_stream
+
+        async def slow_stream(*args, **kwargs):
+            try:
+                yield {"event": "token", "content": "visible partial"}
+                reading.set()
+                await asyncio.Event().wait()
+            finally:
+                closed.set()
+
+        client.chat_stream = slow_stream
+        with patch("tokirecur.tui.app.DaemonClient", return_value=client):
+            app = TokiApp()
+            async with app.run_test() as pilot:
+                app.input.value = "first"
+                await pilot.press("enter")
+                await asyncio.wait_for(reading.wait(), 1)
+                await pilot.press("escape")
+                await asyncio.wait_for(closed.wait(), 1)
+                transcript = "\n".join(str(line) for line in app.chat.lines)
+                assert "stopped visible partial" in transcript
+                assert not app.input.disabled
+                assert [row["role"] for row in load()] == ["user"]
+                client.chat_stream = quick_stream
+                app.input.value = "second"
+                await pilot.press("enter")
+                await app.workers.wait_for_complete()
+                assert load()[-1]["content"] == "Hello world"
+
+    @pytest.mark.asyncio
+    async def test_compare_reports_side_failure_without_fabricating_a_result(self):
+        client = _mock_client()
+        closed = []
+
+        async def compare_stream(prompt, *, mode, **kwargs):
+            try:
+                if mode == "raw":
+                    yield {"event": "error", "message": "raw backend unavailable"}
+                else:
+                    yield {"event": "done", "text": "cached answer"}
+            finally:
+                closed.append(mode)
+
+        client.chat_stream = compare_stream
+        with patch("tokirecur.tui.app.DaemonClient", return_value=client):
+            app = TokiApp()
+            async with app.run_test() as pilot:
+                await pilot.press("ctrl+3")
+                app.input.value = "compare question"
+                await pilot.press("enter")
+                await app.workers.wait_for_complete()
+                transcript = "\n".join(str(line) for line in app.chat.lines)
+                assert closed == ["raw", "cached"]
+                assert "Raw: raw backend unavailable" in transcript
+                assert "Cached: cached answer" in transcript
+                assert "Comparison unavailable." in transcript
+                assert "byte-identical" not in transcript
+                assert not app.input.disabled
+
     @pytest.mark.asyncio
     async def test_app_mounts(self):
         client = _mock_client()
@@ -416,7 +504,7 @@ class TestTokiInfoAndScroll:
         client = _mock_client()
         with patch("tokirecur.tui.app.DaemonClient", return_value=client):
             app = TokiApp()
-            async with app.run_test() as pilot:
+            async with app.run_test(size=(120, 34)) as pilot:
                 info = pilot.app.query_one("InfoPanel")
                 assert info.display is True
                 await pilot.press("ctrl+m")

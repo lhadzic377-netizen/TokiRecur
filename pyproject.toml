@@ -29,7 +29,9 @@ dependencies = [
     "prometheus-client>=0.19",
     "textual>=0.85",
     "pyyaml>=6.0",
-    "huggingface_hub>=0.24",
+    # 1.18 changed to process-unique temporary files and removed byte-range
+    # resume across invocations. Toki serializes pulls into each model directory.
+    "huggingface_hub>=0.24,<1.18",
     "pyfiglet>=0.8",
     "tomli-w>=1.0",
     "tomli>=2.0; python_version < '3.11'",

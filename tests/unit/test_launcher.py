@@ -3,6 +3,7 @@
 import asyncio
 import subprocess
 import sys
+from threading import Event
 
 import pytest
 
@@ -37,6 +38,39 @@ def test_apps_bind_to_pinned_model():
         "copilot", "claude", "kimi", "omp", "goose", "pool", "antigravity",
         "web", "dsh-web",
     ]
+
+
+@pytest.mark.asyncio
+async def test_small_launcher_stays_responsive_during_status_poll(monkeypatch):
+    from rich.cells import cell_len
+
+    entered = Event()
+    release = Event()
+    polls = []
+
+    def collect(self):
+        polls.append(1)
+        entered.set()
+        assert release.wait(3)
+        return {}
+
+    monkeypatch.setattr(LauncherApp, "_collect_statuses", collect)
+    app = LauncherApp()
+    async with app.run_test(size=(50, 18)) as pilot:
+        try:
+            assert await asyncio.to_thread(entered.wait, 1)
+            await app._poll_statuses_bg().wait()
+            assert polls == [1]
+            await pilot.press("down")
+            assert app.launch_idx == 1
+            lines = app._render().plain.splitlines()
+            assert lines[0].strip() == "TOKI RECUR"
+            assert any("▌ " + LAUNCH_APPS[1].title in line for line in lines)
+            assert all(cell_len(line) < 50 for line in lines)
+            assert len(lines) <= app.pane.size.height
+            assert app.footer.content_size.height == 1
+        finally:
+            release.set()
 
 
 def test_antigravity_row_says_it_routes_through_the_daemon(tmp_path, monkeypatch):
@@ -502,12 +536,11 @@ def test_status_line_shows_pinned_model():
         app = LauncherApp()
         async with app.run_test(size=(100, 34)) as pilot:
             await pilot.pause()
-            rendered = str(app.pane.render())
-        return rendered
+            return app.pinned, str(app.pane.render())
 
-    rendered = asyncio.run(run_app())
-    assert "no model pinned" not in rendered
-    assert "1-9 jump" in rendered
+    pinned, rendered = asyncio.run(run_app())
+    assert pinned is not None
+    assert f"● {pinned}" in rendered or f"★ {pinned}" in rendered
 
 
 def test_footer_shows_key_hints():
@@ -519,7 +552,8 @@ def test_footer_shows_key_hints():
         return footer
 
     footer = asyncio.run(run_app())
-    assert "enter launch" in footer
+    assert "Enter launch" in footer
+    assert "1–9 jump" in footer
 
 
 def test_right_opens_model_pane_and_enter_pins():

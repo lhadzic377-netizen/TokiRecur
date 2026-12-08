@@ -1,7 +1,7 @@
-"""Tests for the fcntl-based registry locking.
+"""Tests for cross-platform registry locking.
 
 These verify that ``save_registry`` and ``update_spec_field`` serialise
-concurrent writers via ``fcntl.flock``. Without the lock, two processes
+concurrent writers. Without the lock, two processes
 editing the same registry at the same time can silently lose one
 writer's changes — atomic-rename alone doesn't prevent the lost-update
 problem, only the torn-file problem.
@@ -14,11 +14,6 @@ import pytest
 import yaml
 
 from tokirecur import ctl
-
-# _flock is an fcntl-based lock that is a documented no-op on platforms
-# without fcntl (Windows relies on atomic-rename alone); the blocking
-# semantics these tests assert only exist where fcntl does.
-pytest.importorskip("fcntl")
 
 
 @pytest.fixture

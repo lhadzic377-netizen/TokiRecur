@@ -132,4 +132,5 @@ async def test_the_launcher_still_renders_with_no_models(monkeypatch):
         await pilot.press("right")
         await pilot.pause()
         text = str(app.pane.render())
-        assert "no models in registry" in text
+        assert "No models installed." in text
+        assert "toki model pull --help" in text

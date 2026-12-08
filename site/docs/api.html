@@ -3,110 +3,170 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>API reference: Toki Recur Docs</title>
-<meta name="description" content="The OpenAI-compatible daemon API: completions, chat completions, cache admin endpoints, auth, and client wiring.">
-<meta property="og:title" content="API reference: Toki Recur Docs">
-<meta property="og:description" content="The OpenAI-compatible daemon API: completions, chat completions, cache admin endpoints, auth, and client wiring.">
+<title>Toki Recur API Reference: OpenAI, Anthropic and Gemini</title>
+<meta name="description" content="Use Toki Recur’s OpenAI, Anthropic, and Gemini-compatible routes. Find request examples, authentication, streaming, and cache administration.">
+<meta property="og:title" content="Toki Recur API Reference: OpenAI, Anthropic and Gemini">
+<meta property="og:description" content="Use Toki Recur’s OpenAI, Anthropic, and Gemini-compatible routes. Find request examples, authentication, streaming, and cache administration.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://tokirecur.com/docs/api.html">
 <meta property="og:site_name" content="Toki Recur">
 <meta property="og:image" content="https://tokirecur.com/img/toki-bear.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="API reference: Toki Recur Docs">
-<meta name="twitter:description" content="The OpenAI-compatible daemon API: completions, chat completions, cache admin endpoints, auth, and client wiring.">
+<meta name="twitter:title" content="Toki Recur API Reference: OpenAI, Anthropic and Gemini">
+<meta name="twitter:description" content="Use Toki Recur’s OpenAI, Anthropic, and Gemini-compatible routes. Find request examples, authentication, streaming, and cache administration.">
 <meta name="twitter:image" content="https://tokirecur.com/img/toki-bear.jpg">
 <link rel="canonical" href="https://tokirecur.com/docs/api.html">
-<meta name="theme-color" content="#08090b">
+<meta name="theme-color" content="#101110">
 <link rel="icon" href="/favicon.png" type="image/png" sizes="any">
+<link rel="preload" href="/fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/fonts.css">
+<link rel="stylesheet" href="/theme.css">
 <link rel="stylesheet" href="/docs/docs.css">
-<noscript><style>.reveal { opacity: 1 !important; transform: none !important; }</style></noscript>
-<script src="/head.js"></script>
 </head>
 <body>
 <a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar">
   <nav aria-label="Main navigation">
-    <a class="brand" href="/" aria-label="Toki Recur home"><img class="logo" src="/img/logo.webp" alt="" width="36" height="36"> Toki Recur</a>
+    <a class="brand" href="/" aria-label="Toki Recur home"><img class="logo" src="/img/logo.webp" alt="" width="28" height="28"><span>toki <span class="wordmark-accent">recur</span></span></a>
     <div class="links">
-      <a href="/">Home</a>
-      <a href="/docs/" class="active" aria-current="page">Docs</a>
-      <a href="https://github.com/lhadzic377-netizen/TokiRecur" target="_blank" rel="noopener">GitHub</a>
+      <a href="/docs/">Docs</a>
+      <a class="github" href="https://github.com/lhadzic377-netizen/TokiRecur">GitHub</a>
     </div>
   </nav>
 </header>
 
 <div class="layout">
-  <aside class="sidebar" aria-label="Documentation">
-    <div class="doc-title">Documentation</div>
-    <a href="/docs/">Overview</a>
-    <a href="/docs/install">Install</a>
-    <a href="/docs/quickstart">Quick start</a>
-    <a href="/docs/commands">Command reference</a>
-    <a href="/docs/interfaces">Launcher &amp; shells</a>
-    <a href="/docs/architecture">Architecture</a>
-    <a href="/docs/api" class="active" aria-current="page">API reference</a>
-    <a href="/docs/benchmark">Benchmark</a>
-    <a href="/docs/deploy">Production deploy</a>
-    <a href="/docs/development">Development</a>
-  </aside>
+  <nav class="sidebar" aria-label="Documentation">
+    <button class="docs-menu" type="button" aria-controls="docs-links" hidden>Browse docs<span aria-hidden="true"></span></button>
+    <div class="sidebar-links" id="docs-links">
+      <p class="sidebar-label">Get started</p>
+      <a href="/docs/">Overview</a>
+      <a href="/docs/install">Install</a>
+      <a href="/docs/quickstart">Quick start</a>
+      <p class="sidebar-label">Reference</p>
+      <a href="/docs/commands">Command reference</a>
+      <a href="/docs/interfaces">Launcher &amp; shells</a>
+      <a href="/docs/architecture">Architecture</a>
+      <a href="/docs/api" aria-current="page">API reference</a>
+      <p class="sidebar-label">Project</p>
+      <a href="/docs/benchmark">Benchmark</a>
+      <a href="/docs/deploy">Production deploy</a>
+      <a href="/docs/development">Development</a>
+    </div>
+  </nav>
 
   <main class="doc" id="main" tabindex="-1">
-    <h1 class="reveal">API reference</h1>
+    <div class="doc-intro">
+    <nav class="breadcrumbs" aria-label="Breadcrumb">
+      <ol itemscope itemtype="https://schema.org/BreadcrumbList">
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><a itemprop="item" href="/"><span itemprop="name">Home</span></a><meta itemprop="position" content="1"></li>
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><a itemprop="item" href="/docs/"><span itemprop="name">Docs</span></a><meta itemprop="position" content="2"></li>
+        <li itemprop="itemListElement" itemscope itemtype="https://schema.org/ListItem"><span itemprop="name" aria-current="page">API reference</span><meta itemprop="position" content="3"></li>
+      </ol>
+    </nav>
+    <h1>API reference</h1>
+    <p class="doc-lead">The daemon serves OpenAI-compatible Chat Completions and Responses, Anthropic Messages, and Gemini generation routes. Use the address for your active model, or <code>http://127.0.0.1:8787</code> for a standalone daemon at its default address.</p>
+    </div>
+    <nav class="doc-toc" aria-label="On this page">
+      <p>On this page</p>
+      <ol>
+        <li><a href="#completions">OpenAI-compatible routes</a></li>
+        <li><a href="#codex">Codex and the Responses API</a></li>
+        <li><a href="#anthropic">Anthropic-compatible routes</a></li>
+        <li><a href="#gemini">Gemini-compatible routes</a></li>
+        <li><a href="#cache-admin">Cache administration</a></li>
+        <li><a href="#health">Health and monitoring</a></li>
+        <li><a href="#auth">Authentication</a></li>
+        <li><a href="#client-wiring">Client wiring</a></li>
+        <li><a href="#memt-api">MemT native memory</a></li>
+      </ol>
+    </nav>
+    <div class="doc-body">
 
-    <p class="reveal">The daemon (default <code>127.0.0.1:8787</code>) is OpenAI-compatible, so any OpenAI client, opencode, OpenClaw, Hermes, Codex, or your own, can point at it. Requests are also <strong>tool-calling capable</strong>: tool calls stream through verbatim (<code>delta.tool_calls</code>), finish with <code>finish_reason: "tool_calls"</code>, and <code>role: "tool"</code> result messages round-trip unchanged.</p>
-
-    <h2>Completions</h2>
-    <pre><code>POST /v1/completions
-POST /v1/chat/completions</code></pre>
-    <p>Standard OpenAI request/response shapes, with streaming (SSE) support. <code>max_tokens</code> is clamped to the effective context advertised by the daemon, so a small box gets a smaller output budget instead of a 400.</p>
-
-    <h2>Cache admin</h2>
-    <pre><code>POST   /cache/lookup    # look up a prompt against the cached index
-DELETE /cache/{id}      # evict a single cached prompt
-GET    /cache/stats     # hit rate, bytes, entries</code></pre>
-
-    <h2>Health</h2>
-    <pre><code>GET /healthz</code></pre>
-
-    <h2>Auth</h2>
-    <p>Set <code>TOKI_AUTH_TOKEN</code> to gate the API. Clients send it as a standard <code>Authorization: Bearer &lt;token&gt;</code> header. The web UI itself is always open (no login) and proxies with the daemon token, so anyone who can reach the UI can use the daemon through it; keep it on localhost or put your own authentication in front. With no token configured, the daemon accepts any value on loopback and refuses non-localhost requests.</p>
-
-    <h2>Client wiring</h2>
-    <p>Any OpenAI-compatible client works. Example, opencode:</p>
-    <pre><code>{
-  "provider": {
-    "tokirecur": {
-      "name": "Toki Recur (KV-cache, local)",
-      "npm": "@ai-sdk/openai-compatible",
-      "options": {
-        "baseURL": "http://127.0.0.1:8787/v1",
-        "apiKey": "<token>"
-      },
-      "models": {
-        "qwen3.5-9b": {
-          "name": "Qwen3.5 9B (Toki Recur)",
-          "contextWindow": 24000,
-          "limit": { "context": 24000, "output": 8192 }
-        }
-      }
-    }
-  },
-  "small_model": "tokirecur/qwen3.5-9b"
+    <h2 id="completions">OpenAI-compatible routes</h2>
+    <pre tabindex="0"><code>POST /v1/completions
+POST /v1/chat/completions
+GET  /v1/models
+GET  /v1/models/{model}</code></pre>
+    <p>Use <code>prompt</code> for text completions or <code>messages</code> for chat. Set <code>stream: true</code> for server-sent events. For chat, tools depend on the model and its template. Chat tool calls appear in <code>message.tool_calls</code> or streamed <code>delta.tool_calls</code>; send results back as tool messages with the matching <code>tool_call_id</code>.</p>
+    <pre tabindex="0"><code>{
+  "model": "qwen3-4b",
+  "messages": [{"role": "user", "content": "Explain prefix caching in one sentence."}],
+  "max_completion_tokens": 64
 }</code></pre>
-    <p>The model id is a label; the actual weights are whatever llama-server has loaded. <code>contextWindow</code> should stay under <code>TOKI_MAX_CONTEXT_TOKENS</code>.</p>
+    <p>Use the served model ID from <code>GET /v1/models</code>. A different model label in a chat request does not load another model. <code>max_completion_tokens</code> is a chat alias for <code>max_tokens</code>; if both are supplied, <code>max_tokens</code> wins.</p>
+    <p>The requested token budget is not a strict cap. The daemon can raise small requests to a minimum, with more headroom for reasoning, then applies the slot context and per-model output limits when configured. If the prompt exceeds the model's context, Chat Completions can return HTTP 413 with <code>error.code</code> set to <code>context_length_exceeded</code>. Shorten the conversation and retry. The optional <code>session_id</code> helps route related requests to the same slot; it does not replace sending the conversation.</p>
 
-    <h2>Codex (Responses API)</h2>
-    <p>Codex CLI (v0.146+) speaks the Responses API. Point it at the daemon with <code>wire_api = "responses"</code>; the daemon serves <code>/v1/responses</code> and translates between the two protocols transparently (including tool calls, reasoning summaries, and cache metrics).</p>
-    <pre><code>[model_providers.tokirecur]
+    <h2 id="codex">Codex and the Responses API</h2>
+    <p>Use the daemon's <code>POST /v1/responses</code> or <code>POST /v1/responses/input_tokens</code>. The daemon translates supported inputs, streaming events, tools, and reasoning through the active model's chat backend. The local shim is not the full OpenAI service.</p>
+    <p>Example body for <code>POST /v1/responses</code>:</p>
+    <pre tabindex="0"><code>{
+  "model": "qwen3-4b",
+  "input": "Explain prefix caching in one sentence."
+}</code></pre>
+    <p>To use the same endpoint in Codex, configure a local provider:</p>
+    <pre tabindex="0"><code>model = "qwen3-4b"
+model_provider = "tokirecur"
+
+[model_providers.tokirecur]
 name = "Toki Recur"
 base_url = "http://127.0.0.1:8787/v1"
 wire_api = "responses"
-env_key = "TOKI_AUTH_TOKEN"
-[model_providers.tokirecur.env]
-TOKI_AUTH_TOKEN = "<token>"</code></pre>
+env_key = "TOKI_AUTH_TOKEN"</code></pre>
+    <p>Set <code>TOKI_AUTH_TOKEN</code> in the environment that launches Codex; don't put the secret in the TOML. Use the active daemon's address and model ID.</p>
+
+    <h2 id="anthropic">Anthropic-compatible routes</h2>
+    <pre tabindex="0"><code>POST /anthropic/v1/messages
+POST /anthropic/v1/messages/count_tokens</code></pre>
+    <p>Set the client's base URL to the daemon address plus <code>/anthropic</code>. The daemon also accepts the unprefixed <code>/v1/messages</code> routes. Messages support streaming and tool translation with a capable model. Example body for Messages:</p>
+    <pre tabindex="0"><code>{
+  "model": "qwen3-4b",
+  "max_tokens": 64,
+  "messages": [{"role": "user", "content": "Explain prefix caching in one sentence."}]
+}</code></pre>
+
+    <h2 id="gemini">Gemini-compatible routes</h2>
+    <pre tabindex="0"><code>GET  /v1beta/models
+POST /v1beta/models/{model}:generateContent
+POST /v1beta/models/{model}:streamGenerateContent</code></pre>
+    <p>Set the client's base URL to the daemon address, not its OpenAI <code>/v1</code> path. Send the daemon's token as <code>x-goog-api-key</code>. Example body for <code>generateContent</code>:</p>
+    <pre tabindex="0"><code>{
+  "contents": [{"role": "user", "parts": [{"text": "Explain prefix caching in one sentence."}]}],
+  "generationConfig": {"maxOutputTokens": 64}
+}</code></pre>
+
+    <h2 id="cache-admin">Cache administration</h2>
+    <pre tabindex="0"><code>POST   /cache/lookup      # JSON body: {"prompt": "..."}; similarity lookup
+GET    /cache/stats       # index stats, path, and configured memory budget
+GET    /cache/list        # list prompt index entries
+DELETE /cache/{id}        # delete an index entry
+GET    /v1/cache/state   # slot and session routing state
+POST   /v1/cache/reset   # reset the daemon's slot routing state</code></pre>
+    <p>The index can contain prompt text. Treat these endpoints as admin tools. Deleting an entry is not a guarantee that a backend slot has been erased. See <a href="/docs/architecture#in-memory-cache">what makes a request warm</a>.</p>
+
+    <h2 id="health">Health and monitoring</h2>
+    <p><code>GET /healthz</code> checks daemon liveness, not model readiness. Use <code>GET /v1/health/llama</code> for the backend probe and <code>GET /metrics</code> for Prometheus metrics.</p>
+
+    <h2 id="auth">Authentication</h2>
+    <p>Use <code>Authorization: Bearer &lt;token&gt;</code> for an OpenAI client or <code>x-api-key</code> for Anthropic. The daemon reads configured tokens from <code>TOKI_AUTH_TOKEN</code> and the Toki auth file. If neither provides a token, protected routes accept loopback clients only. <code>/healthz</code>, <code>/metrics</code>, and <code>/anthropic/api/hello</code> are exempt. The optional web chat has no login and forwards its configured token, so keep it on loopback or protect it separately.</p>
+
+    <h2 id="client-wiring">Client wiring</h2>
+    <p>Use the daemon's base URL, served model ID, and configured token. For OpenCode, see the <a href="/docs/quickstart#opencode">quick-start configuration</a>. <code>toki model use</code> can update supported client configs, including separate protocol settings for clients such as Codex, Claude Code, and Antigravity.</p>
+
+    <h2 id="memt-api">Optional MemT native memory</h2>
+    <p>On a compatible <a href="/docs/architecture#memt">MemT backend</a>, use <code>memory_id</code> to select a state, <code>memory_commit</code> to write a completed turn, and <code>memory_documents</code> to add documents before generation. The daemon forwards these fields on supported completion, Messages, and Gemini generation routes.</p>
+    <p><code>GET /memory</code> reports whether the backend supports MemT and lists available states. <code>POST /memory/{memory_id}?action=save|restore|erase</code> operates on a state. Save and restore require the backend's <code>--slot-save-path</code>. This is not the ordinary KV prefix cache.</p>
+    <p>Source: <a href="https://github.com/lhadzic377-netizen/TokiRecur/blob/main/src/tokirecur/api/app.py">daemon routes and middleware</a>.</p>
 
     <p class="callout">Next: <a href="/docs/benchmark">Benchmark</a>, workloads, scoring, and measured results.</p>
+    <nav class="doc-next" aria-label="Related documentation">
+      <p>Keep reading</p>
+      <ul>
+        <li><a href="/docs/quickstart">Quick start</a></li>
+        <li><a href="/docs/deploy">Production deployment</a></li>
+      </ul>
+    </nav>
+    </div>
   </main>
 </div>
 

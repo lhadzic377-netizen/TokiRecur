@@ -398,6 +398,63 @@ def _chat_client(monkeypatch, fake):
 
 
 class TestWsChat:
+    @pytest.mark.parametrize("after_token", [False, True])
+    def test_abort_closes_stalled_upstream_and_socket_recovers(self, fake_async_client, after_token):
+        from threading import Event
+
+        stalled = Event()
+        closed = Event()
+        reply = sse({"choices": [{"delta": {"content": "reply"}}]})
+
+        class StalledResponse(FakeStreamResponse):
+            async def aiter_text(self):
+                yield 'data: {"content":"partial"}\n\n'
+                stalled.set()
+                await asyncio.sleep(2)
+
+        class StalledContext(FakeStreamContext):
+            async def __aenter__(self):
+                if not after_token:
+                    stalled.set()
+                    try:
+                        await asyncio.sleep(2)
+                    finally:
+                        closed.set()
+                return self._response
+
+            async def __aexit__(self, *args):
+                closed.set()
+                return False
+
+        class StalledHttpx(FakeHttpx):
+            def stream(self, method, url, **kw):
+                if not closed.is_set():
+                    return StalledContext(StalledResponse(""))
+                return super().stream(method, url, **kw)
+
+        fake_async_client(StalledHttpx(stream_response=FakeStreamResponse(reply)))
+        app = create_web_app(allowed_hosts={"testserver"})
+        with TestClient(app) as client, client.websocket_connect("/ws/chat") as ws:
+            ws.send_json({"mode": "cached", "prompt": "stop this"})
+            assert ws.receive_json()["type"] == "start"
+            if after_token:
+                assert ws.receive_json() == {"type": "token", "content": "partial"}
+            assert stalled.wait(1)
+            ws.send_json({"type": "abort"})
+            assert closed.wait(1)
+            done = ws.receive_json()
+            assert done["type"] == "done"
+            assert done["aborted"] is True
+            assert done["text"] == ("partial" if after_token else "")
+
+            ws.send_json({"type": "abort"})  # too late to stop anything
+            ws.send_json(["not an object"])
+            assert ws.receive_json()["type"] == "error"
+            ws.send_json({"mode": "cached", "prompt": "recover"})
+            assert ws.receive_json()["type"] == "start"
+            assert ws.receive_json()["content"] == "reply"
+            assert ws.receive_json()["text"] == "reply"
+
     def test_cached_done_carries_usage_and_cache(self, fake_async_client):
         fake = FakeHttpx(
             stream_response=FakeStreamResponse(
@@ -466,6 +523,7 @@ class TestWsChat:
         assert done["text"] == "yo"
         stream_calls = [c for c in fake.calls if c[0] == "stream"]
         assert stream_calls[0][2] == "http://raw:8088/v1/chat/completions"
+        assert stream_calls[0][3]["headers"] == {}
         sent = stream_calls[0][3]["json"]
         assert sent["cache_prompt"] is True
         assert "chat_template_kwargs" not in sent

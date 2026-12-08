@@ -11,13 +11,17 @@ Run via:
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+from contextlib import aclosing
 
+from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Container, Horizontal, Vertical
 from textual.reactive import reactive
 from textual.widgets import Input
+from textual.worker import Worker
 
 from . import _cleanup as _tui_cleanup
 from . import art, history
@@ -47,8 +51,9 @@ class TokiApp(art.ThemedApp, App):
         Binding("ctrl+2", "mode_cached", "Cached", priority=True),
         Binding("ctrl+3", "mode_compare", "Compare", priority=True),
         Binding("ctrl+p", "run_precision", "Precision check", priority=True),
-        Binding("ctrl+m", "toggle_info_panel", "Toggle info panel", priority=True),
+        Binding("f2,ctrl+m", "toggle_info_panel", "Metrics", priority=True),
         Binding("ctrl+t", "cycle_max_tokens", "Cycle max tokens", priority=True),
+        Binding("escape", "stop_turn", "Stop response", priority=True),
         Binding("pageup", "chat_scroll_up", "Scroll chat up", priority=True, show=False),
         Binding("pagedown", "chat_scroll_down", "Scroll chat down", priority=True, show=False),
         Binding("home", "chat_scroll_top", "Scroll chat to top", priority=True, show=False),
@@ -89,6 +94,9 @@ class TokiApp(art.ThemedApp, App):
         # Max tokens for completions: env override, else 2048 default.
         self._max_tokens_value = self._env_max_tokens()
         self._max_tokens_presets = [512, 1024, 2048, 4096]
+        self._turn: Worker | None = None
+        self._wide_metrics = True
+        self._compact_metrics = False
 
     # ── Compose ───────────────────────────────────────────────────────
 
@@ -98,7 +106,7 @@ class TokiApp(art.ThemedApp, App):
         self.info = InfoPanel(id="info")
         self.status_bar = StatusBar(id="status-bar")
         self.input = Input(
-            placeholder="Type a message and press Enter…  (try /help)",
+            placeholder="Message the local model…  /help",
             id="input",
         )
         yield Horizontal(
@@ -134,7 +142,11 @@ class TokiApp(art.ThemedApp, App):
         self.chat.write_header()
 
         # Load history (last N messages).
-        loaded = history.load(limit=100)
+        try:
+            loaded = history.load(limit=100)
+        except OSError:
+            loaded = []
+            self.notify("Could not open chat history.", severity="warning")
         for m in loaded:
             self._history.append(m)
             role = m.get("role", "")
@@ -158,26 +170,44 @@ class TokiApp(art.ThemedApp, App):
         if loaded:
             self.chat.write_system(f"loaded {len(loaded)} messages from history", style="dim")
 
-        # Initial probe.
-        await self._probe_all()
-        # Refresh metrics + cache state every 2s.
-        self.set_interval(2.0, self._refresh_live)
-        self.set_interval(3.0, self._probe_all)
+        self._update_layout(self.size.width)
         self.input.focus()
+        self._probe_background()
+        # Refresh metrics + cache state every 2s.
+        self.set_interval(2.0, self._refresh_live_background)
+        self.set_interval(3.0, self._probe_background)
 
     # ── Actions ───────────────────────────────────────────────────────
+
+    def on_resize(self, event: events.Resize) -> None:
+        self._update_layout(event.size.width)
+
+    def _update_layout(self, width: int) -> None:
+        compact = width < 100
+        self.screen.set_class(compact, "compact-chat")
+        self.info.display = self._compact_metrics if compact else self._wide_metrics
 
     async def action_reprobe(self) -> None:
         await self._probe_all()
         self.chat.write_system("backend health re-probed", style="dim")
 
     async def action_clear_chat(self) -> None:
+        if self._turn and not self._turn.is_finished:
+            self.notify("Stop the current response before clearing the conversation.")
+            return
+        try:
+            history.clear()
+        except OSError:
+            self.notify("Could not delete saved chat history.", severity="warning")
+            return
         self.chat.clear()
         self._history.clear()
-        history.clear()
         self.chat.write_system("chat cleared", style="dim")
 
     async def action_new_session(self) -> None:
+        if self._turn and not self._turn.is_finished:
+            self.notify("Stop the current response before rotating the session ID.")
+            return
         self._session_id = uuid.uuid4().hex
         self.session_id = self._session_id
         self.status_bar.session_id = self._session_id
@@ -193,7 +223,11 @@ class TokiApp(art.ThemedApp, App):
         self._set_mode("compare")
 
     def action_toggle_info_panel(self) -> None:
-        self.info.display = not self.info.display
+        if self.screen.has_class("compact-chat"):
+            self._compact_metrics = not self._compact_metrics
+        else:
+            self._wide_metrics = not self._wide_metrics
+        self._update_layout(self.size.width)
 
     async def action_chat_scroll_up(self) -> None:
         self.chat.scroll_page_up(animate=False)
@@ -241,14 +275,18 @@ class TokiApp(art.ThemedApp, App):
 
     # ── Input handling ────────────────────────────────────────────────
 
-    async def on_input_submitted(self, event: Input.Submitted) -> None:
-        if self.busy:
+    def action_stop_turn(self) -> None:
+        if self._turn and not self._turn.is_finished:
+            self._turn.cancel()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if self.busy or (self._turn and not self._turn.is_finished):
             return
         text = event.value.strip()
         if not text:
             return
         event.input.value = ""
-        await self._handle_input(text)
+        self._turn = self.run_worker(self._handle_input(text))
 
     async def _handle_input(self, text: str) -> None:
         # Slash commands.
@@ -347,8 +385,8 @@ class TokiApp(art.ThemedApp, App):
             "/max_tokens [n]\n"
             "Keys:    Ctrl+1 raw · Ctrl+2 cached · Ctrl+3 compare · "
             "Ctrl+L clear · Ctrl+R reprobe · Ctrl+P precision · "
-            "Ctrl+U new session · Ctrl+M toggle metrics panel · "
-            "Ctrl+T cycle max tokens"
+            "Ctrl+U new session · F2 toggle metrics · "
+            "Ctrl+T cycle max tokens · Esc stop response"
         )
 
     def action_cycle_max_tokens(self) -> None:
@@ -370,6 +408,7 @@ class TokiApp(art.ThemedApp, App):
             return
         self.busy = True
         self.input.disabled = True
+        self.input.placeholder = "Generating… Esc to stop"
         # The whole turn runs under a finally: the history write, the
         # widget calls and the daemon call can each fail (a full disk, a
         # read-only state dir, a dropped connection), and any of them
@@ -380,6 +419,7 @@ class TokiApp(art.ThemedApp, App):
         finally:
             self.busy = False
             self.input.disabled = False
+            self.input.placeholder = "Message the local model…  /help"
             self.input.focus()
 
     async def _run_chat(self, prompt: str, *, mode: str) -> None:
@@ -393,58 +433,54 @@ class TokiApp(art.ThemedApp, App):
         # confused the answer, and wrote the duplicate into the recorded
         # training data.
         api_history = self._history_for_api()
-        history.append("user", prompt)
-        self._history.append({"role": "user", "content": prompt})
+        self._remember("user", prompt)
 
         # Begin assistant line.
         self._message_counter += 1
         mid = self._message_counter
         self.chat.begin_assistant(mid, mode=mode)
 
-        accumulated = ""
+        accumulated: list[str] = []
         metrics: dict = {}
-        error_msg: str | None = None
+        error_msg: str | None = "Response ended before completion."
         hit = False
         soft_hit = False
         skipped = 0
         prompt_tokens = 0
         cache_applicable = True
         try:
-            async for event in self.client.chat_stream(
+            async with aclosing(self.client.chat_stream(
                 prompt,
                 mode=mode,
                 session_id=self._session_id,
                 max_tokens=self._max_tokens(),
                 temperature=self._temperature(),
                 history=api_history,
-            ):
-                ev = event.get("event")
-                if ev == "token":
-                    chunk = event.get("content", "")
-                    accumulated += chunk
-                    # Live-render the in-progress line on every token.
-                    self.chat.append_assistant_token(chunk)
-                elif ev == "reasoning":
-                    # Thinking-mode delta: streamed dim alongside the
-                    # answer, then placed on its own indented dim line
-                    # when the message finalises.
-                    self.chat.append_assistant_reasoning(
-                        event.get("content", "")
-                    )
-                elif ev == "done":
-                    metrics = event.get("metrics", {}) or {}
-                    cache = event.get("cache", {}) or {}
-                    prompt_tokens = int(metrics.get("prompt_tokens", 0) or 0)
-                    # Raw mode emits {"applicable": False, "mode": "raw"}.
-                    # In that case there's no hit/miss verdict — the
-                    # request bypassed the cache entirely. Don't pollute
-                    # the hit-rate counters.
-                    cache_applicable = cache.get("applicable", True)
-                    hit = cache_applicable and bool(cache.get("hit"))
-                    soft_hit = cache_applicable and bool(cache.get("soft_hit"))
-                    skipped = int(cache.get("skipped_tokens", 0))
-                elif ev == "error":
-                    error_msg = event.get("message")
+            )) as events:
+                async for event in events:
+                    ev = event.get("event")
+                    if ev == "token":
+                        chunk = event.get("content", "")
+                        accumulated.append(chunk)
+                        self.chat.append_assistant_token(chunk)
+                    elif ev == "reasoning":
+                        self.chat.append_assistant_reasoning(event.get("content", ""))
+                    elif ev == "done":
+                        error_msg = None
+                        metrics = event.get("metrics", {}) or {}
+                        cache = event.get("cache", {}) or {}
+                        prompt_tokens = int(metrics.get("prompt_tokens", 0) or 0)
+                        cache_applicable = cache.get("applicable", True)
+                        hit = cache_applicable and bool(cache.get("hit"))
+                        soft_hit = cache_applicable and bool(cache.get("soft_hit"))
+                        skipped = int(cache.get("skipped_tokens", 0))
+                        break
+                    elif ev == "error":
+                        error_msg = event.get("message") or "Response failed."
+                        break
+        except asyncio.CancelledError:
+            self.chat.end_assistant(mode=mode, stopped=True)
+            raise
         except Exception as e:  # noqa: BLE001
             error_msg = f"{type(e).__name__}: {e}"
 
@@ -484,8 +520,9 @@ class TokiApp(art.ThemedApp, App):
 
         # Save assistant message.
         if not error_msg:
-            history.append(
-                "assistant", accumulated, mode=mode,
+            answer = "".join(accumulated)
+            self._remember(
+                "assistant", answer, mode=mode,
                 metadata={
                     "hit": hit, "ttft_ms": metrics.get("ttft_ms", 0),
                     "total_ms": metrics.get("total_ms", 0),
@@ -493,66 +530,63 @@ class TokiApp(art.ThemedApp, App):
                     "skipped": skipped,
                 },
             )
-            # In-memory mirror so later turns in this session carry
-            # context (the JSONL file is only read once at startup).
-            self._history.append({"role": "assistant", "content": accumulated})
 
     async def _do_compare(self, prompt: str) -> None:
         if self.busy:
             return
         self.busy = True
         self.input.disabled = True
+        self.input.placeholder = "Comparing… Esc to stop"
         # Same reason as _do_chat: any failure below must re-enable the
         # input rather than leave the TUI wedged.
         try:
             await self._run_compare(prompt)
+        except asyncio.CancelledError:
+            self.chat.write_system("Comparison stopped.", style="dim")
+            raise
         finally:
             self.busy = False
             self.input.disabled = False
+            self.input.placeholder = "Message the local model…  /help"
             self.input.focus()
 
     async def _run_compare(self, prompt: str) -> None:
         """Run one raw-vs-cached comparison and record it."""
         self.chat.write_user(prompt + "  [compare]")
         api_history = self._history_for_api()
-        history.append("user", prompt)
-        self._history.append({"role": "user", "content": prompt})
+        self._remember("user", prompt)
 
-        # Run raw + cached back-to-back.
-        raw_text = ""
-        raw_metrics: dict = {}
-        cached_text = ""
-        cached_metrics: dict = {}
+        async def run_side(mode: str) -> tuple[str, dict, str | None]:
+            try:
+                async with aclosing(self.client.chat_stream(
+                    prompt, mode=mode, session_id=self._session_id,
+                    max_tokens=self._max_tokens(), temperature=self._temperature(),
+                    history=api_history,
+                )) as events:
+                    async for ev in events:
+                        if ev["event"] == "done":
+                            text = ev.get("text", "")
+                            error = None if text else "No answer received."
+                            return text, ev.get("metrics") or {}, error
+                        if ev["event"] == "error":
+                            return "", {}, ev.get("message") or "Response failed."
+                return "", {}, "Response ended before completion."
+            except Exception as e:
+                return "", {}, str(e)
 
-        # Raw first.
-        try:
-            async for ev in self.client.chat_stream(
-                prompt, mode="raw",
-                session_id=self._session_id,
-                max_tokens=self._max_tokens(),
-                temperature=self._temperature(),
-                history=api_history,
+        raw_text, raw_metrics, raw_error = await run_side("raw")
+        cached_text, cached_metrics, cached_error = await run_side("cached")
+        if raw_error or cached_error:
+            for label, answer, error in (
+                ("Raw", raw_text, raw_error), ("Cached", cached_text, cached_error),
             ):
-                if ev["event"] == "done":
-                    raw_text = ev.get("text", "")
-                    raw_metrics = ev.get("metrics", {})
-        except Exception as e:
-            self.chat.write_system(f"raw failed: {e}", style="red")
-
-        # Cached.
-        try:
-            async for ev in self.client.chat_stream(
-                prompt, mode="cached",
-                session_id=self._session_id,
-                max_tokens=self._max_tokens(),
-                temperature=self._temperature(),
-                history=api_history,
-            ):
-                if ev["event"] == "done":
-                    cached_text = ev.get("text", "")
-                    cached_metrics = ev.get("metrics", {})
-        except Exception as e:
-            self.chat.write_system(f"cached failed: {e}", style="red")
+                self.chat.write_system(
+                    f"{label}: {error or answer}", style="red" if error else "dim",
+                )
+            self.chat.write_system("Comparison unavailable.", style="dim")
+            if raw_text or cached_text:
+                self._remember("assistant", raw_text or cached_text, mode="compare")
+            return
 
         # Compute diff + speedup.
         #
@@ -567,7 +601,7 @@ class TokiApp(art.ThemedApp, App):
             diff_chars = sum(
                 1 for a, b in zip(raw_text, cached_text, strict=False) if a != b
             ) + abs(len(raw_text) - len(cached_text))
-            first_diff = 0
+            first_diff = min(len(raw_text), len(cached_text))
             for i in range(min(len(raw_text), len(cached_text))):
                 if raw_text[i] != cached_text[i]:
                     first_diff = i
@@ -594,10 +628,16 @@ class TokiApp(art.ThemedApp, App):
         # Keep context for subsequent turns (use the raw answer — it is
         # the complete one).
         if raw_text:
-            history.append("assistant", raw_text, mode="compare")
-            self._history.append({"role": "assistant", "content": raw_text})
+            self._remember("assistant", raw_text, mode="compare")
 
     # ── Helpers ───────────────────────────────────────────────────────
+
+    def _remember(self, role: str, content: str, **kwargs) -> None:
+        self._history.append({"role": role, "content": content})
+        try:
+            history.append(role, content, **kwargs)
+        except OSError:
+            self.notify("Could not save this turn to disk.", severity="warning")
 
     def _max_tokens(self) -> int:
         return self._max_tokens_value
@@ -659,11 +699,20 @@ class TokiApp(art.ThemedApp, App):
 
     # ── Periodic refresh ──────────────────────────────────────────────
 
+    def _probe_background(self) -> None:
+        if not any(w.group == "health" for w in self.workers):
+            self.run_worker(self._probe_all(), group="health")
+
+    def _refresh_live_background(self) -> None:
+        if not any(w.group == "live" for w in self.workers):
+            self.run_worker(self._refresh_live(), group="live")
+
     async def _refresh_live(self) -> None:
         try:
-            metrics = await self.client.metrics_live()
+            metrics, state = await asyncio.gather(
+                self.client.metrics_live(), self.client.cache_state(),
+            )
             self.info.update_metrics(metrics)
-            state = await self.client.cache_state()
             max_ctx = int(state.get("max_context_tokens", 0) or 0)
             # Per-slot payloads omit max_context_tokens; backfill the
             # engine-wide budget so slots render real percentages.
@@ -690,8 +739,10 @@ class TokiApp(art.ThemedApp, App):
             pass
 
     async def _probe_all(self) -> None:
-        llama = await self.client.health_llama()
-        daemon = await self.client.health_daemon()
+        llama, daemon = await asyncio.gather(
+            self.client.health_llama(), self.client.health_daemon(),
+        )
+        previous_daemon = self.daemon_status
         self.llama_status = llama
         self.daemon_status = daemon
 
@@ -707,8 +758,6 @@ class TokiApp(art.ThemedApp, App):
                 self.auth_status = "wrong"
             else:
                 self.auth_status = "required"
-        elif daemon == "unreachable":
-            self.auth_status = "n/a" if self.daemon_status == "unknown" else "n/a"
         else:
             self.auth_status = "n/a"
 
@@ -730,7 +779,7 @@ class TokiApp(art.ThemedApp, App):
                 "daemon unreachable — mode auto-changed to raw",
                 style="yellow",
             )
-        elif daemon == "auth_required" and self.mode in ("cached", "compare"):
+        elif daemon == "auth_required" and daemon != previous_daemon:
             self.chat.write_system(
                 "daemon requires auth — set TOKI_AUTH_TOKEN and restart",
                 style="yellow",
@@ -747,8 +796,16 @@ def run(
     # See tui/_cleanup.py — defensive cleanup so the terminal is
     # restored after `toki tui` quits even if Textual's own cleanup
     # is skipped by a slow callback or an OS signal.
-    _tui_cleanup.install()
+    from ._terminal import terminal_profile
+
     app = TokiApp(
         daemon_url=daemon_url, raw_url=raw_url, auth_token=auth_token,
     )
-    app.run()
+    try:
+        _tui_cleanup.install()
+        if terminal_profile().mouse:
+            app.run()
+        else:
+            app.run(mouse=False)
+    finally:
+        _tui_cleanup.finish()

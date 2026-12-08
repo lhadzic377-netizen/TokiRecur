@@ -17,6 +17,7 @@ the conversation.
 import json
 from types import SimpleNamespace
 
+import httpx
 from fastapi.testclient import TestClient
 
 from tokirecur.api.app import (
@@ -99,6 +100,23 @@ def test_the_older_wording_is_still_an_overflow():
 
 def test_an_unrelated_error_is_not_an_overflow():
     assert _context_overflow_status(Exception("connection reset by peer")) is None
+
+
+def test_live_http_overflow_reaches_the_non_streaming_client_as_a_413():
+    class OverflowBackend(FakeBackend):
+        def complete_openai(self, messages, **kw):
+            request = httpx.Request("POST", "http://127.0.0.1/v1/chat/completions")
+            httpx.Response(400, request=request, json={"error": {
+                "message": "request (163 tokens) exceeds the available context size (128 tokens)",
+                "type": "exceed_context_size_error",
+            }}).raise_for_status()
+
+    with TestClient(_app(OverflowBackend(), window=None)) as client:
+        response = client.post("/v1/chat/completions", json={
+            "messages": [{"role": "user", "content": "This passed preflight"}],
+        })
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "context_length_exceeded"
 
 
 def test_the_error_body_is_readable_by_openai_clients():
@@ -225,6 +243,12 @@ def test_a_prompt_that_fits_is_not_refused_when_the_sample_counts_it_low():
     # 11250 tokens in all, inside a 12000 window: a prompt that fits
     # must not be refused.
     assert _prompt_would_overflow(engine, messages, None, ceiling=12000) is False
+
+
+def test_context_guard_keeps_usable_space_in_a_short_window():
+    engine = SimpleNamespace(backend=MixedBackend(head_chars_per_token=1, tail_chars_per_token=1))
+    assert not _prompt_would_overflow(engine, [{"role": "user", "content": "a" * 100}], ceiling=128)
+    assert _prompt_would_overflow(engine, [{"role": "user", "content": "a" * 140}], ceiling=128)
 
 
 def test_the_sampled_estimate_is_close_to_the_true_count():

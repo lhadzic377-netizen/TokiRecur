@@ -133,9 +133,11 @@ class TestWebSocketOrigin:
             with client.websocket_connect(
                 "/ws/chat", headers={"origin": "http://testserver"}
             ) as ws:
-                ws.send_json({"mode": "raw", "prompt": "hi"})
+                # An empty prompt proves the accepted socket reaches the chat
+                # handler without racing TestClient shutdown against a live request.
+                ws.send_json({"mode": "raw", "prompt": " "})
                 msg = ws.receive_json()
-                assert msg["type"] == "start"
+                assert msg == {"type": "error", "message": "empty prompt"}
 
 
 # ── Constant-time auth comparison ─────────────────────────────────────
