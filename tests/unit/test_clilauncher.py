@@ -412,12 +412,12 @@ def test_switch_model_blank_keeps_active(monkeypatch, tmp_path):
 
 
 def test_selector_prefers_textual_launcher_on_windows(monkeypatch):
-    """The full-screen launcher is the launcher on Windows too; the
-    plain menu is an explicit fallback, not the default."""
+    """A capable Windows console routes to the keyboard-first launcher."""
     from tokirecur import selector
+    from tokirecur.tui import _terminal
 
     monkeypatch.delenv("TOKI_CLI", raising=False)
-    monkeypatch.setattr(selector.winproc, "IS_WINDOWS", True)
+    monkeypatch.setattr(_terminal, "terminal_profile", lambda: _terminal.TerminalProfile(mouse=False))
     ran = {"tui": False, "cli": False}
 
     monkeypatch.setattr(
@@ -454,8 +454,10 @@ def test_selector_falls_back_when_textual_missing(monkeypatch):
     import sys
 
     from tokirecur import selector
+    from tokirecur.tui import _terminal
 
     monkeypatch.delenv("TOKI_CLI", raising=False)
+    monkeypatch.setattr(_terminal, "terminal_profile", _terminal.TerminalProfile)
     ran = {"cli": False}
     monkeypatch.setattr(
         "tokirecur.clilauncher.run_cli_launcher",

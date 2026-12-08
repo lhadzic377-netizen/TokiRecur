@@ -27,6 +27,9 @@ def isolated_registry(tmp_path, monkeypatch):
     monkeypatch.setenv("TOKI_MODEL_REGISTRY", str(reg))
     monkeypatch.setenv("TOKI_ACTIVE_MODEL", str(marker))
     monkeypatch.setenv("MIMOCODE_CONFIG", str(tmp_path / "mimocode.json"))
+    # The seeded models are fixtures, not live stacks. Tests that exercise
+    # polling provide their own results instead of probing host ports.
+    monkeypatch.setattr(LauncherApp, "_collect_statuses", lambda self: {})
     return reg
 
 
@@ -887,16 +890,15 @@ def test_poll_statuses_clears_restarting_when_live_matches_reg():
             # the registry (the restart finished between commit and
             # this poll).
             spec_9b = next(s for s in app.specs if s.name == "9b")
-            app._statuses["9b"] = {"ctx": spec_9b.ctx_size, "llama": True,
-                                    "daemon": True}
-
-            app._poll_statuses()
+            app._apply_statuses(
+                {"9b": {"ctx": spec_9b.ctx_size, "llama": True, "daemon": True}}
+            )
             assert ("9b", "ctx_size") not in app._restarting
 
     asyncio.run(run_app())
 
 
-def test_poll_statuses_clears_restarting_after_timeout(monkeypatch):
+def test_poll_statuses_clears_restarting_after_timeout():
     """An 8 s ceiling drops the marker even if the live value never
     catches up (poll stalled, daemon wedged, etc.)."""
     import time as _time
@@ -906,15 +908,18 @@ def test_poll_statuses_clears_restarting_after_timeout(monkeypatch):
             await pilot.pause()
             app = pilot.app
 
-            # Pretend the marker was set 9 seconds ago.
-            app._restarting[("9b", "ctx_size")] = _time.monotonic() - 9.0
-
             # Live value deliberately stays "wrong" — the cap is
             # what should save us.
-            app._statuses["9b"] = {"ctx": 1, "llama": True, "daemon": True}
+            marker = ("9b", "ctx_size")
+            started = _time.monotonic()
+            app._restarting[marker] = started
+            statuses = {"9b": {"ctx": 1, "llama": True, "daemon": True}}
+            app._apply_statuses(statuses)
+            assert marker in app._restarting
 
-            app._poll_statuses()
-            assert ("9b", "ctx_size") not in app._restarting
+            app._restarting[marker] = started - 9.0
+            app._apply_statuses(statuses)
+            assert marker not in app._restarting
 
     asyncio.run(run_app())
 

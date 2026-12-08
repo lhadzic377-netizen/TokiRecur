@@ -63,6 +63,8 @@ def test_tkinter_owns_the_selection_when_no_tool_exists(monkeypatch):
             seen["argv"] = argv
             seen["kwargs"] = kwargs
 
+    monkeypatch.setattr("sys.platform", "linux")
+    monkeypatch.setattr(clipboard.importlib.util, "find_spec", lambda name: object())
     monkeypatch.setattr(clipboard.shutil, "which", lambda name: None)
     monkeypatch.setattr(clipboard.subprocess, "Popen", Popen)
     monkeypatch.setenv("DISPLAY", ":0")
@@ -90,8 +92,21 @@ def test_os52_is_a_terminal_fallback(monkeypatch):
 
 def test_tkinter_is_not_claimed_when_python_lacks_it(monkeypatch):
     """A Python without tkinter cannot own the selection."""
+    monkeypatch.setattr("sys.platform", "linux")
     monkeypatch.setattr(clipboard.shutil, "which", lambda name: None)
     monkeypatch.setattr(clipboard.importlib.util, "find_spec", lambda name: None)
+    monkeypatch.setenv("DISPLAY", ":0")
+
+    assert clipboard.copy("text") == "none"
+
+
+def test_tkinter_is_not_used_on_windows(monkeypatch):
+    def unexpected_probe(name):
+        raise AssertionError("Windows should not look for an X11 clipboard owner")
+
+    monkeypatch.setattr("sys.platform", "win32")
+    monkeypatch.setattr(clipboard.shutil, "which", lambda name: None)
+    monkeypatch.setattr(clipboard.importlib.util, "find_spec", unexpected_probe)
     monkeypatch.setenv("DISPLAY", ":0")
 
     assert clipboard.copy("text") == "none"
