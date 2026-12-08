@@ -8,7 +8,6 @@
 
 <p align="center">
   <a href="https://github.com/lhadzic377-netizen/TokiRecur/releases"><img src="https://img.shields.io/github/v/release/lhadzic377-netizen/TokiRecur?label=release&amp;color=ffd60f" alt="Latest GitHub release"></a>
-  <a href="https://github.com/lhadzic377-netizen/TokiRecur/actions/workflows/ci.yml"><img src="https://github.com/lhadzic377-netizen/TokiRecur/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status on main"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-ffd60f" alt="MIT license"></a>
 </p>
 
