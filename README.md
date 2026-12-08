@@ -59,13 +59,13 @@ and does not start services, download weights, or modify client configs.
 Linux / macOS (Bash):
 
 ```bash
-(installer=$(mktemp) && trap 'rm -f -- "$installer"' EXIT && curl -fsSL https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/scripts/install-curl.sh -o "$installer" && bash "$installer")
+curl -fsSL https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/scripts/install-curl.sh | bash
 ```
 
 Windows (PowerShell):
 
 ```powershell
-& ([scriptblock]::Create((Invoke-RestMethod -ErrorAction Stop 'https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/install.ps1')))
+irm https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/install.ps1 | iex
 ```
 
 From a checkout, run `./install.sh` or `.\install.ps1`. Set `TOKI_SKIP_LLAMA=1`

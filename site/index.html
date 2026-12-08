@@ -343,10 +343,10 @@
           <button type="button" class="quick-tab" id="qt-win" role="tab" aria-selected="false" aria-controls="qp-win" tabindex="-1">Windows</button>
         </div>
         <div class="quick-panel table-wrap" id="qp-unix" role="tabpanel" aria-labelledby="qt-unix" tabindex="0">
-          <pre class="code"><code>(installer=$(mktemp) &amp;&amp; trap 'rm -f -- "$installer"' EXIT &amp;&amp; curl -fsSL https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/scripts/install-curl.sh -o "$installer" &amp;&amp; bash "$installer")</code></pre>
+          <pre class="code"><code>curl -fsSL https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/scripts/install-curl.sh | bash</code></pre>
         </div>
         <div class="quick-panel table-wrap" id="qp-win" role="tabpanel" aria-labelledby="qt-win" tabindex="0" hidden>
-          <pre class="code"><code>&amp; ([scriptblock]::Create((Invoke-RestMethod -ErrorAction Stop 'https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/install.ps1')))</code></pre>
+          <pre class="code"><code>irm https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/install.ps1 | iex</code></pre>
         </div>
         <p class="note">Then download and start a small model:</p>
         <pre class="code"><code>toki model pull Qwen/Qwen3-0.6B-GGUF --name qwen3-small --use

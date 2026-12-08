@@ -87,9 +87,9 @@
     <h2 id="one-line-installers">One-line installers</h2>
     <p>Run the command for your shell as your normal user. You do not need Git, a GitHub token, or administrator access. On Debian/Ubuntu install <code>python3</code> and <code>python3-venv</code> if needed. On macOS use Python 3.10+ from python.org or Homebrew. On Windows install <a href="https://www.python.org/downloads/windows/">Python 3.10 or newer</a> before running PowerShell.</p>
     <h3 id="linux-macos-curl">Linux / macOS (Bash)</h3>
-    <pre tabindex="0"><code>(installer=$(mktemp) &amp;&amp; trap 'rm -f -- "$installer"' EXIT &amp;&amp; curl -fsSL https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/scripts/install-curl.sh -o "$installer" &amp;&amp; bash "$installer")</code></pre>
+    <pre tabindex="0"><code>curl -fsSL https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/scripts/install-curl.sh | bash</code></pre>
     <h3 id="windows-powershell">Windows (PowerShell)</h3>
-    <pre tabindex="0"><code>&amp; ([scriptblock]::Create((Invoke-RestMethod -ErrorAction Stop 'https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/install.ps1')))</code></pre>
+    <pre tabindex="0"><code>irm https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/install.ps1 | iex</code></pre>
     <p>Both commands install the CLI into an isolated Python environment and check that a compatible llama-server runs. They do not start a service, install Torch, download model weights, or change client settings. Use the executable path printed at the end if <code>toki</code> is not on PATH.</p>
     <p>Before running the installer, set <code>TOKI_INSTALL_REF</code> to a Git tag or commit to pin the downloaded source. Set <code>TOKI_SKIP_LLAMA=1</code> for CLI only or <code>TOKI_EXTRAS=embeddings</code> to opt in to embeddings and Torch.</p>
     <p>For a wheel-based offline install, see the <a href="https://github.com/lhadzic377-netizen/TokiRecur/blob/main/scripts/windows/README-WINDOWS.md">Windows ZIP instructions</a>. The offline bundle is for Windows x64 with CPython 3.12. It installs Python packages offline; provide a compatible backend separately if it is not already installed.</p>
