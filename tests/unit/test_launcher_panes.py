@@ -10,13 +10,17 @@ These tests drive the real Textual app, at a realistic terminal size, and
 assert that the highlighted row is on screen wherever the cursor is.
 """
 
+import asyncio
+
 import pytest
 
 from tokirecur import ctl
 from tokirecur.tui.launcher import LauncherApp
 
+pytestmark = pytest.mark.usefixtures("offline_launcher")
 
-def _many_specs(count: int) -> list[ctl.ModelSpec]:
+
+def _many_specs(count: int, root) -> list[ctl.ModelSpec]:
     """A registry with `count` models, so the panes have to window."""
     specs = []
     for i in range(count):
@@ -24,7 +28,7 @@ def _many_specs(count: int) -> list[ctl.ModelSpec]:
         raw["name"] = f"model-{i:02d}"
         raw["label"] = f"Model {i}"
         raw["model_id"] = f"model-{i:02d}"
-        raw["gguf"] = f"/nonexistent/model-{i:02d}.gguf"
+        raw["gguf"] = str(root / f"model-{i:02d}.gguf")
         raw["llama_port"] = 8100 + i
         raw["daemon_port"] = 8800 + i
         raw["mmproj"] = ""
@@ -33,8 +37,10 @@ def _many_specs(count: int) -> list[ctl.ModelSpec]:
 
 
 @pytest.fixture
-def many_models(monkeypatch):
-    specs = _many_specs(38)
+def many_models(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    specs = _many_specs(38, tmp_path)
     monkeypatch.setattr(ctl, "load_registry", lambda *a, **k: specs)
     monkeypatch.setattr("tokirecur.tui.launcher.load_registry", lambda *a, **k: specs)
     return specs
@@ -101,6 +107,11 @@ async def test_the_picker_says_when_a_models_file_is_gone(many_models):
     """
     app = LauncherApp()
     async with app.run_test(size=(100, 24)) as pilot:
+        async def first_status():
+            while "model-00" not in app._statuses:
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(first_status(), timeout=5)
         await pilot.pause()
         await pilot.press("right")
         await pilot.pause()

@@ -30,6 +30,14 @@ _real_qwen_major_version = ctl.qwen_major_version
 
 
 @pytest.fixture
+def offline_launcher(monkeypatch):
+    """Exercise launcher polling without connecting to fixture-model ports."""
+    monkeypatch.setattr("tokirecur.tui.launcher.model_status", lambda spec: {
+        "llama": {"reachable": False}, "daemon": {"reachable": False},
+    })
+
+
+@pytest.fixture
 def isolated_registry(tmp_path, monkeypatch):
     """A model registry with the default models, inside the test's tmp dir.
 

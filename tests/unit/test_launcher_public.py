@@ -11,6 +11,8 @@ from tokirecur import ctl
 from tokirecur.public_server import PublicServer
 from tokirecur.tui.launcher import LAUNCH_APPS, LauncherApp, PublicServerScreen
 
+pytestmark = pytest.mark.usefixtures("offline_launcher")
+
 URL = "https://griffin-designing-sold-polls.trycloudflare.com"
 
 

@@ -180,6 +180,7 @@ def test_an_ordinary_model_is_not_refused(tmp_path):
     ctl._check_memt(spec)
 
 
+@pytest.mark.usefixtures("offline_launcher")
 async def test_the_launcher_says_which_models_have_a_memory(tmp_path, monkeypatch):
     """A model with a memory is not an ordinary model."""
     import yaml

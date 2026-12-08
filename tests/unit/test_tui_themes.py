@@ -93,6 +93,7 @@ def test_the_stylesheet_carries_no_colours():
         assert slot.lower() not in css.lower()
 
 
+@pytest.mark.usefixtures("offline_launcher")
 async def test_a_theme_switch_moves_the_design_tokens():
     """The tokens the widgets wear follow the theme, live."""
     app = LauncherApp()
@@ -112,6 +113,7 @@ async def test_a_theme_switch_moves_the_design_tokens():
     assert _same_colour(after["panel"], art.THEMES["gta6"]["SURFACE"])
 
 
+@pytest.mark.usefixtures("offline_launcher")
 async def test_a_theme_switch_reaches_a_dialog():
     """The dialogs are painted by Textual; they have to follow too."""
     app = LauncherApp()

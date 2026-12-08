@@ -200,6 +200,7 @@ def test_the_settings_panel_lists_the_themes():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("offline_launcher")
 async def test_picking_a_theme_in_the_settings_repaints_the_launcher(
     tmp_path, monkeypatch
 ):

@@ -17,6 +17,8 @@ from textual.widgets import Select
 from tokirecur import ctl
 from tokirecur.tui.launcher import LauncherApp, _settings_rows
 
+pytestmark = pytest.mark.usefixtures("offline_launcher")
+
 
 @pytest.fixture
 def one_model(monkeypatch, tmp_path):

@@ -11,6 +11,8 @@ from tokirecur import ctl
 from tokirecur.tui import launcher as launcher_mod
 from tokirecur.tui.launcher import LAUNCH_APPS, LauncherApp, _settings_rows
 
+pytestmark = pytest.mark.usefixtures("offline_launcher")
+
 
 @pytest.fixture(autouse=True)
 def isolated_registry(tmp_path, monkeypatch):
@@ -27,9 +29,6 @@ def isolated_registry(tmp_path, monkeypatch):
     monkeypatch.setenv("TOKI_MODEL_REGISTRY", str(reg))
     monkeypatch.setenv("TOKI_ACTIVE_MODEL", str(marker))
     monkeypatch.setenv("MIMOCODE_CONFIG", str(tmp_path / "mimocode.json"))
-    # The seeded models are fixtures, not live stacks. Tests that exercise
-    # polling provide their own results instead of probing host ports.
-    monkeypatch.setattr(LauncherApp, "_collect_statuses", lambda self: {})
     return reg
 
 
