@@ -75,7 +75,7 @@ jobs:
             python-version: "3.13"
           - os: ubuntu-24.04-arm
             python-version: "3.13"
-          - os: macos-14
+          - os: macos-15
             python-version: "3.13"
           - os: windows-latest
             python-version: "3.13"
@@ -109,7 +109,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-14, macos-15-intel, windows-latest, windows-11-arm]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-latest, windows-11-arm]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -161,7 +161,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-14]
+        os: [ubuntu-latest, macos-15]
     steps:
       - uses: actions/checkout@v4
       - name: Install managed service from checkout
@@ -205,7 +205,7 @@ jobs:
             backend: auto
           - os: ubuntu-24.04-arm
             backend: auto
-          - os: macos-14
+          - os: macos-15
             backend: auto
           - os: windows-latest
             backend: auto
@@ -215,7 +215,7 @@ jobs:
             backend: cpu
           - os: ubuntu-24.04-arm
             backend: cpu
-          - os: macos-14
+          - os: macos-15
             backend: cpu
           - os: macos-15-intel
             backend: cpu
