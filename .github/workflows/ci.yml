@@ -91,7 +91,8 @@ jobs:
       - name: Smoke import
         run: python -c "import tokirecur; print('ok')"
       - name: Run unit tests
-        run: pytest tests/unit/ -q
+        timeout-minutes: 15
+        run: pytest tests/unit/ -q -o faulthandler_timeout=180
       - name: Fresh-install chain
         # The class of fault that keeps arriving is a client that was
         # configured correctly once and silently went stale: a config naming a

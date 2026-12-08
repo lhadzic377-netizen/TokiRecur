@@ -2464,14 +2464,21 @@ def test_install_macos_cpu_uses_local_cpu_build(tmp_path, monkeypatch, capsys):
 # ── An existing GPU build is not silently replaced by a CPU one ────────
 
 
-def _exe_name() -> str:
-    """The build's name on this platform.
+@pytest.fixture(params=[("linux", "x86_64", "llama-server"),
+                        ("win32", "AMD64", "llama-server.exe")],
+                ids=["linux", "windows"])
+def cpu_asset_exe(monkeypatch, request):
+    # Only these targets ship a separate CPU binary. macOS uses its
+    # universal Metal build for CPU mode, so it is not a downgrade here.
+    system, machine, executable = request.param
+    monkeypatch.setattr("sys.platform", system)
+    monkeypatch.setattr("platform.machine", lambda: machine)
 
-    The installer looks for ``llama-server.exe`` on Windows and
-    ``llama-server`` everywhere else - a test that plants the POSIX
-    name on a Windows box plants a file the installer never sees.
-    """
-    return "llama-server.exe" if sys.platform.startswith("win") else "llama-server"
+    def unexpected_download(*args, **kwargs):
+        pytest.fail("GPU downgrade checks must run before release lookup")
+
+    monkeypatch.setattr("tokirecur.cli.httpx.Client", unexpected_download)
+    return executable
 
 
 def _fake_profile_cpu():
@@ -2491,7 +2498,9 @@ def _fake_profile_cpu():
     })()
 
 
-def test_install_keeps_a_gpu_build_when_the_profile_recommends_cpu(tmp_path, monkeypatch):
+def test_install_keeps_a_gpu_build_when_the_profile_recommends_cpu(
+    tmp_path, monkeypatch, cpu_asset_exe,
+):
     """A box with a working Vulkan llama-server whose profile says CPU
     must keep its binary.
 
@@ -2507,12 +2516,13 @@ def test_install_keeps_a_gpu_build_when_the_profile_recommends_cpu(tmp_path, mon
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    existing = bin_dir / _exe_name()
+    existing = bin_dir / cpu_asset_exe
     existing.write_bytes(b"MZ")
 
     monkeypatch.delenv("TOKI_BACKEND", raising=False)
     monkeypatch.delenv("TOKI_INSTALL_LLAMA_FORCE_DOWNGRADE", raising=False)
     monkeypatch.setattr(hardware, "profile_box", lambda force=False: _fake_profile_cpu())
+    monkeypatch.setattr(cli_mod, "_detect_gpu_backend", lambda os_name: "cpu")
     monkeypatch.setattr(cli_mod, "_find_local_llama_server", lambda: None)
     monkeypatch.setattr(cli_mod, "_force_cpu_when_no_usable_gpu", lambda o, a, b: b)
     monkeypatch.setattr(diagnose, "binary_backend", lambda p: "vulkan")
@@ -2529,7 +2539,7 @@ def test_install_keeps_a_gpu_build_when_the_profile_recommends_cpu(tmp_path, mon
 
 
 def test_install_refuses_an_explicit_cpu_over_a_gpu_build_and_names_the_command(
-    tmp_path, monkeypatch,
+    tmp_path, monkeypatch, cpu_asset_exe,
 ):
     """An explicit --backend cpu is a decision, not a mis-detection: the
     refusal stays, and it has to name the command that keeps the GPU
@@ -2537,14 +2547,17 @@ def test_install_refuses_an_explicit_cpu_over_a_gpu_build_and_names_the_command(
     vulkan`, which is not a command."""
     from click.testing import CliRunner
 
+    from tokirecur import cli as cli_mod
     from tokirecur import diagnose
     from tokirecur.cli import install_llama
 
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / _exe_name()).write_bytes(b"MZ")
+    existing = bin_dir / cpu_asset_exe
+    existing.write_bytes(b"MZ")
 
     monkeypatch.delenv("TOKI_INSTALL_LLAMA_FORCE_DOWNGRADE", raising=False)
+    monkeypatch.setattr(cli_mod, "_find_local_llama_server", lambda: None)
     monkeypatch.setattr(diagnose, "binary_backend", lambda p: "vulkan")
 
     res = CliRunner().invoke(
@@ -2552,5 +2565,6 @@ def test_install_refuses_an_explicit_cpu_over_a_gpu_build_and_names_the_command(
     )
 
     assert res.exit_code != 0
+    assert existing.read_bytes() == b"MZ", "the GPU build was replaced"
     assert "toki model install-llama --backend vulkan" in res.output
     assert "TOKI_INSTALL_LLAMA_FORCE_DOWNGRADE=1" in res.output

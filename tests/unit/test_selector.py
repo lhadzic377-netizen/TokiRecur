@@ -3,6 +3,9 @@
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from subprocess import CompletedProcess
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -190,16 +193,27 @@ def test_the_boot_unit_with_the_token_is_not_world_readable(tmp_path, monkeypatc
 
     spec = type("S", (), {"name": "m", "boot": True})()
     monkeypatch.setenv("TOKI_AUTH_TOKEN", "ci-test-token")
+    monkeypatch.setenv("USER", "toki-test-user")
     monkeypatch.setattr(service_mod, "UNIT_DIR", tmp_path)
     monkeypatch.setattr(service_mod, "boot_models", lambda: [spec])
     monkeypatch.setattr(service_mod, "_systemd_available", lambda: True)
     monkeypatch.setattr(service_mod, "_systemctl", lambda *a: None)
     monkeypatch.setattr(service_mod, "_drop_stale_enablement", lambda keep: [])
 
-    service_mod.install()
+    def run(argv, *, capture_output, text):
+        assert argv == ["loginctl", "enable-linger", "toki-test-user"]
+        assert capture_output and text
+        return CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(service_mod, "subprocess", SimpleNamespace(run=run))
 
     unit_path = tmp_path / service_mod.UNIT_NAME
+    with patch.object(service_mod.os, "chmod", wraps=os.chmod) as chmod:
+        assert service_mod.install() == 0
+    chmod.assert_called_once_with(unit_path.with_name(unit_path.name + ".tmp"), 0o600)
+
     assert unit_path.exists()
     assert "TOKI_AUTH_TOKEN=ci-test-token" in unit_path.read_text()
-    mode = unit_path.stat().st_mode & 0o777
-    assert mode == 0o600, oct(mode)
+    if os.name == "posix":
+        mode = unit_path.stat().st_mode & 0o777
+        assert mode == 0o600, oct(mode)
