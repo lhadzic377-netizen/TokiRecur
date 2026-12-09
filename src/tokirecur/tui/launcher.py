@@ -1856,8 +1856,8 @@ class PublicServerScreen(ModalScreen[None]):
     """Public HTTPS credentials for the daemon behind the pinned model.
 
     ``p`` opens this; Enter starts a cloudflared quick tunnel and the
-    screen then lists what a client needs: one public hostname, the
-    daemon's bearer token, and the OpenAI, Anthropic and Google paths that
+    screen then lists what a client needs: one public hostname, a
+    tunnel-specific API key, and the OpenAI, Anthropic and Google paths that
     hostname serves. Closing the screen stops the tunnel — the public
     route exists only while this screen does.
     """
@@ -1865,6 +1865,7 @@ class PublicServerScreen(ModalScreen[None]):
     BINDINGS = [
         Binding("escape", "close", "Close", show=False, priority=True),
         Binding("enter", "start", "Start", show=False),
+        Binding("r", "rotate", "Rotate", show=False),
         Binding("c", "copy_credentials", "Copy all", show=False),
         Binding("u", "copy_openai_link", "Copy OpenAI link", show=False),
         Binding("a", "copy_anthropic_link", "Copy Anthropic link", show=False),
@@ -1907,7 +1908,7 @@ class PublicServerScreen(ModalScreen[None]):
         self._model_name = model_name
         self._spec = spec
         self._starter = starter
-        self._state = "idle"  # idle | starting | live | error
+        self._state = "idle"  # idle | starting | rotating | live | error
         self._server: Any | None = None
         self._error: str | None = None
         self._warned = False
@@ -1938,6 +1939,11 @@ class PublicServerScreen(ModalScreen[None]):
             out.append(self._target_line(), style="dim")
             out.append("\n\n  a fresh hostname every time; this takes a few seconds\n",
                        style="dim")
+        elif self._state == "rotating":
+            out.append("PUBLIC SERVER\n\n", style=f"bold {art.YELLOW}")
+            out.append("  Rotating the public URL and API key …\n", style=art.YELLOW)
+            out.append("  The old credentials stay active until the replacement is verified.\n"
+                       "  esc close\n", style="dim")
         elif self._state == "error":
             out.append("PUBLIC SERVER\n\n", style=f"bold {art.YELLOW}")
             out.append(f"  {self._error}\n", style=art.RED)
@@ -1985,7 +1991,7 @@ class PublicServerScreen(ModalScreen[None]):
         row("Google stream", f"POST {srv.google_base}/models/{srv.model}:streamGenerateContent")
         out.append("\n  u OpenAI link · a Anthropic link · g Google link · "
                    "k API key · m model id\n"
-                   "  c all credentials · esc close (stops tunnel)\n",
+                   "  c all credentials · r Rotate URL and API key · esc close\n",
                    style="dim")
         out.append("  anyone with the key can use this machine while it is open\n",
                    style="dim")
@@ -1993,7 +1999,7 @@ class PublicServerScreen(ModalScreen[None]):
     # -- actions ----------------------------------------------------------
 
     def action_start(self) -> None:
-        if self._state in ("starting", "live"):
+        if self._state in ("starting", "rotating", "live"):
             return
         if self._spec is None:
             self._state = "error"
@@ -2005,10 +2011,27 @@ class PublicServerScreen(ModalScreen[None]):
         self._repaint()
         self.run_worker(self._open_tunnel, thread=True, exclusive=True)
 
-    def _open_tunnel(self) -> None:
+    def action_rotate(self) -> None:
+        if self._state != "live" or self._server is None:
+            return
+        self.app.push_screen(ConfirmRestartScreen(
+            "Rotate public credentials?",
+            "Once the new tunnel is ready, the old URL and API key will stop working.\n"
+            "Update connected apps with both new values.",
+        ), self._confirm_rotate)
+
+    def _confirm_rotate(self, confirmed: bool) -> None:
+        if not confirmed or self._state != "live" or self._server is None:
+            return
+        self._state = "rotating"
+        self._repaint()
+        previous = self._server
+        self.run_worker(lambda: self._open_tunnel(previous), thread=True, exclusive=True)
+
+    def _open_tunnel(self, previous: Any | None = None) -> None:
         try:
-            from ..ctl import auth_token, daemon_reachable
-            from ..public_server import PublicServerError, start_public_server
+            from ..ctl import configured_auth_token, daemon_reachable
+            from ..public_server import PublicServerError, rotate_public_server, start_public_server
 
             if not daemon_reachable(self._spec):
                 raise PublicServerError(
@@ -2017,17 +2040,24 @@ class PublicServerScreen(ModalScreen[None]):
                     "first (Enter on the launcher)"
                 )
             starter = self._starter or start_public_server
-            server = starter(
-                port=self._spec.daemon_port,
-                api_key=auth_token(),
-                model=getattr(self._spec, "model_id", "") or self._model_name,
-            )
+            token = configured_auth_token()
+            if previous is None:
+                server = starter(
+                    self._spec.daemon_port, token,
+                    getattr(self._spec, "model_id", "") or self._model_name,
+                )
+            else:
+                server = rotate_public_server(previous, token, starter=starter)
         except Exception as e:  # shown to the person, not logged
-            self.app.call_from_thread(self._fail, str(e))
+            self.app.call_from_thread(self._fail, str(e), previous is not None)
             return
-        self.app.call_from_thread(self._ready, server)
+        try:
+            self.app.call_from_thread(self._ready, server, previous is not None)
+        except BaseException:
+            server.stop()
+            raise
 
-    def _ready(self, server: Any) -> None:
+    def _ready(self, server: Any, rotated: bool) -> None:
         if not self.is_attached:
             server.stop()
             return
@@ -2037,8 +2067,7 @@ class PublicServerScreen(ModalScreen[None]):
             # The tunnel exists, but nothing answered through it. Copying
             # the link now would hand out a URL that answers 502.
             self._warning = (
-                "nothing answered through the tunnel yet — the stack is "
-                "not serving, so this URL will fail until it is."
+                "The public API key has not been verified through this tunnel yet."
             )
             self._repaint()
             self.app.notify(self._warning, timeout=8)
@@ -2046,9 +2075,17 @@ class PublicServerScreen(ModalScreen[None]):
         self._warning = None
         self._repaint()
         self._copy(server.openai_base, "OpenAI base URL")
+        if rotated:
+            self.app.notify("Public credentials rotated. Update connected apps.")
 
-    def _fail(self, message: str) -> None:
+    def _fail(self, message: str, rotating: bool) -> None:
         if not self.is_attached:
+            return
+        if rotating and self._server is not None:
+            self._state = "live"
+            self._repaint()
+            self.app.notify(f"Rotation failed; previous credentials were not replaced: {message}",
+                            severity="error", timeout=8)
             return
         self._state = "error"
         self._error = message
@@ -2065,7 +2102,7 @@ class PublicServerScreen(ModalScreen[None]):
         if taken == "none":
             self.app.copy_to_clipboard(text)
             taken = "terminal"
-        self.app.notify(f"{what} copied: {text}", timeout=6)
+        self.app.notify(f"{what} copied", timeout=6)
 
     def action_copy_credentials(self) -> None:
         if self._server is None:
@@ -2119,6 +2156,7 @@ class PublicServerScreen(ModalScreen[None]):
         if server is None:
             return
         self._server = None
+        server.revoke()
         threading.Thread(target=server.stop, daemon=True).start()
 
     def on_unmount(self) -> None:

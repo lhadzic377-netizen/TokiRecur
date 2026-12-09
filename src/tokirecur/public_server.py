@@ -7,10 +7,9 @@ before a single request is sent. The daemon, meanwhile, is the thing the
 person actually wants to point at.
 
 A ``cloudflared`` quick tunnel is exactly the missing piece: a public
-hostname on 443, terminated at Cloudflare and forwarded to the local
-daemon. The daemon's bearer token still authenticates every request, so
-the hostname on its own is not access - and the hostname is random and
-dies with the process, so nothing is left behind.
+hostname on 443, terminated at Cloudflare and forwarded to a loopback
+gateway. Each tunnel gets its own API key; the local daemon token is never
+shared with public clients.
 
 The tunnel is a child process, not a service: ``stop()`` terminates it and
 the public route is gone.
@@ -21,6 +20,7 @@ from __future__ import annotations
 import os
 import queue
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -29,6 +29,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
+
+import httpx
+
+from .public_gateway import PublicGateway
 
 # cloudflared prints the hostname in its log as soon as the quick tunnel
 # exists. Everything else in the log (prechecks, connection ids, QUIC
@@ -58,7 +62,7 @@ class PublicServer:
     """A live quick tunnel and the credentials a client needs to use it."""
 
     url: str
-    api_key: str
+    api_key: str = field(repr=False)
     model: str
     port: int
     process: Any | None = None
@@ -68,6 +72,7 @@ class PublicServer:
     # False means "checked and it did not answer" - the credentials are
     # then real but the origin is not serving yet.
     verified: bool | None = None
+    gateway: PublicGateway | None = field(default=None, repr=False)
 
     # -- the three API surfaces -------------------------------------------
 
@@ -113,19 +118,19 @@ class PublicServer:
         proc = self.process
         return proc is not None and proc.poll() is None
 
+    def revoke(self) -> None:
+        if self.gateway is not None:
+            self.gateway.revoke()
+
     def stop(self, wait: float = 4.0) -> None:
-        """Terminate the tunnel. Safe to call twice, or after it died."""
-        proc = self.process
-        if proc is None or proc.poll() is not None:
-            return
+        """Terminate the tunnel and close its gateway."""
+        self.revoke()
         try:
-            proc.terminate()
-            proc.wait(timeout=wait)
-        except (OSError, subprocess.TimeoutExpired):
-            try:
-                proc.kill()
-            except OSError:
-                pass
+            if self.alive():
+                _terminate(self.process, wait)
+        finally:
+            if self.gateway is not None:
+                self.gateway.stop()
 
 
 def find_cloudflared() -> str | None:
@@ -163,7 +168,7 @@ def tunnel_argv(binary: str, port: int) -> list[str]:
 
 def start_public_server(
     port: int,
-    api_key: str,
+    daemon_token: str | None,
     model: str,
     *,
     cloudflared: str | None = None,
@@ -173,7 +178,7 @@ def start_public_server(
     warm: bool = True,
     verify: bool = True,
 ) -> PublicServer:
-    """Run a quick tunnel to ``127.0.0.1:port`` and return its credentials.
+    """Run a quick tunnel via a separate, authenticated loopback origin.
 
     Blocks until cloudflared prints a hostname (and, if it does so within
     ``registered_grace`` seconds, until the connector registers). Raises
@@ -200,10 +205,49 @@ def start_public_server(
             "(`toki model use <model>`), then open the tunnel again."
         )
 
-    factory = popen or subprocess.Popen
+    server = PublicServer(url="", api_key=secrets.token_urlsafe(32), model=model, port=port)
     try:
-        proc = factory(
-            tunnel_argv(binary, port),
+        server.gateway = PublicGateway(port, server.api_key, daemon_token)
+    except OSError as e:
+        raise PublicServerError("could not open the loopback public-server gateway") from e
+    try:
+        _open_tunnel(server, binary, timeout, registered_grace, popen, warm, verify)
+    except BaseException:
+        server.stop()
+        raise
+    return server
+
+
+def rotate_public_server(
+    current: PublicServer,
+    daemon_token: str | None,
+    *,
+    starter: Callable[..., PublicServer] | None = None,
+) -> PublicServer:
+    """Verify the replacement before retiring the current public credentials."""
+    replacement = (starter or start_public_server)(current.port, daemon_token, current.model)
+    if replacement is current:
+        raise PublicServerError("the replacement did not get a new URL and API key")
+    try:
+        if not replacement.verified or not replacement.alive():
+            raise PublicServerError("the replacement tunnel could not be verified")
+        if replacement.url == current.url or replacement.api_key == current.api_key:
+            raise PublicServerError("the replacement did not get a new URL and API key")
+        current.stop()
+    except BaseException:
+        replacement.stop()
+        raise
+    return replacement
+
+
+def _open_tunnel(
+    server: PublicServer, binary: str, timeout: float, registered_grace: float,
+    popen: Callable[..., Any] | None, warm: bool, verify: bool,
+) -> None:
+    assert server.gateway is not None
+    try:
+        proc = server.process = (popen or subprocess.Popen)(
+            tunnel_argv(binary, server.gateway.port),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             stdin=subprocess.DEVNULL,
@@ -214,7 +258,7 @@ def start_public_server(
         raise PublicServerError(f"cloudflared could not start: {e}") from e
 
     lines: queue.Queue[str | None] = queue.Queue()
-    log: list[str] = []
+    log = server.log
 
     def pump() -> None:
         stream = getattr(proc, "stdout", None)
@@ -257,7 +301,6 @@ def start_public_server(
         if proc.poll() is not None:
             break
     if url is None:
-        _terminate(proc)
         tail = next((line for line in reversed(log) if line.strip()), "")
         detail = f" — {tail}" if tail else ""
         raise PublicServerError(f"cloudflared did not come up within {timeout:.0f}s{detail}")
@@ -282,18 +325,13 @@ def start_public_server(
     # production wants both, so the caller says which it is.
     if warm:
         _warm_dns(url)
-    verified: bool | None = None
+    server.url = url
     if verify:
         # A hostname that resolves is not yet a route: the edge needs a
         # moment to learn which connector owns the name, and a request in
         # that window hangs rather than fails. One GET through the tunnel
         # proves the credentials are usable before they are shown.
-        verified = _wait_until_live(f"{url}/v1/models", api_key)
-
-    return PublicServer(
-        url=url, api_key=api_key, model=model, port=port, process=proc, log=log,
-        verified=verified,
-    )
+        server.verified = _wait_until_live(f"{url}/v1/models", server.api_key)
 
 
 def _warm_dns(url: str, timeout: float = 15.0) -> None:
@@ -340,33 +378,18 @@ def _warm_dns(url: str, timeout: float = 15.0) -> None:
 
 
 def _wait_until_live(endpoint: str, api_key: str, timeout: float = 12.0) -> bool:
-    """Poll ``endpoint`` until the public route answers.
-
-    Returns True when the route answered (a 401/403 counts: the edge
-    reached the daemon, which only objected to the key), False when it
-    never did. Best effort by design: the tunnel process is up and the
-    hostname is real, so a probe that times out is worth a slower first
-    request, not an error that hides working credentials - but the caller
-    has to be able to say "this did not answer" out loud.
-    """
-    import urllib.error
-    import urllib.request
-
-    request = urllib.request.Request(
-        endpoint, headers={"Authorization": f"Bearer {api_key}"},
-    )
+    """Verify that the public key actually works through the new origin."""
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        try:
-            with urllib.request.urlopen(request, timeout=4) as response:
-                if response.status < 500:
-                    return True
-        except urllib.error.HTTPError as e:
-            if e.code in (401, 403):
-                return True
-        except OSError:
-            pass
-        time.sleep(1.0)
+    with httpx.Client(trust_env=False, follow_redirects=False) as client:
+        while (remaining := deadline - time.monotonic()) > 0:
+            try:
+                with client.stream("GET", endpoint, timeout=min(4, remaining),
+                                   headers={"Authorization": f"Bearer {api_key}"}) as response:
+                    if response.status_code == 200:
+                        return True
+            except httpx.RequestError:
+                pass
+            time.sleep(max(0, min(1, deadline - time.monotonic())))
     return False
 
 
@@ -377,5 +400,6 @@ def _terminate(proc: Any, wait: float = 3.0) -> None:
     except (OSError, subprocess.TimeoutExpired):
         try:
             proc.kill()
-        except OSError:
+            proc.wait(timeout=wait)
+        except (OSError, subprocess.TimeoutExpired):
             pass

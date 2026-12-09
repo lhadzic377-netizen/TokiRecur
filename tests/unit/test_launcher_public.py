@@ -4,6 +4,8 @@
 credentials have to be readable and copyable once the tunnel is live.
 """
 
+import threading
+
 import pytest
 from textual.widgets import Static
 
@@ -50,9 +52,13 @@ class TrackedServer(PublicServer):
     def stop(self, wait=4.0):
         self.stopped = True
 
+    def alive(self):
+        return not self.stopped
+
 
 def _fake_starter(seen: dict, factory=TrackedServer):
-    def starter(*, port, api_key, model):
+    def starter(port, daemon_token, model):
+        api_key = "fixture-public-key"
         seen.update(port=port, api_key=api_key, model=model)
         return factory(url=URL, api_key=api_key, model=model, port=port)
     return starter
@@ -229,6 +235,7 @@ async def test_the_hint_line_names_every_copyable_field():
 
     assert "k API key" in body
     assert "m model id" in body
+    assert "r Rotate URL and API key" in body
 
 
 async def test_the_launcher_does_not_act_behind_the_modal():
@@ -259,3 +266,73 @@ async def test_the_launcher_does_not_act_behind_the_modal():
         await pilot.press("escape")
         await pilot.pause()
         assert not isinstance(app.screen, PublicServerScreen)
+
+
+@pytest.mark.parametrize("outcome", ["success", "failure", "close"])
+async def test_launcher_rotates_only_after_confirmation(monkeypatch, outcome):
+    from tokirecur.tui import launcher
+
+    monkeypatch.setattr(launcher, "copy_to_desktop", lambda text: "test")
+    started = threading.Event()
+    release = threading.Event()
+    opened = []
+
+    def starter(port, daemon_token, model):
+        index = len(opened)
+        server = TrackedServer(
+            url=f"https://fixture-{index}.trycloudflare.com",
+            api_key=f"fake-public-key-{index}", model=model, port=port,
+            verified=not (outcome == "failure" and index == 1),
+        )
+        opened.append(server)
+        if index == 1:
+            started.set()
+            assert release.wait(timeout=5)
+        return server
+
+    async def until(pilot, ready):
+        for _ in range(40):
+            if ready():
+                return
+            await pilot.pause(0.05)
+        pytest.fail("public server did not reach the expected state")
+
+    app = LauncherApp()
+    screen = PublicServerScreen("m", _spec(), starter=starter)
+    async with app.run_test(size=(92, 30)) as pilot:
+        await app.push_screen(screen)
+        await pilot.press("enter")
+        await until(pilot, lambda: screen._state == "live")
+        old = opened[0]
+        await pilot.press("r")
+        assert isinstance(app.screen, launcher.ConfirmRestartScreen)
+        await pilot.press("escape")
+        assert app.screen is screen and opened == [old] and old.alive()
+
+        await pilot.press("r", "enter")
+        try:
+            await until(pilot, started.is_set)
+            assert old.alive()
+            await pilot.press("r", "enter")
+            assert len(opened) == 2
+            if outcome == "close":
+                await pilot.press("escape")
+                assert app.screen is not screen
+        finally:
+            release.set()
+
+        if outcome == "close":
+            await until(pilot, lambda: old.stopped and opened[1].stopped)
+            return
+
+        await until(pilot, lambda: screen._state == "live")
+        body = str(screen.query_one("#public-body", Static).render())
+        if outcome == "success":
+            assert old.stopped and opened[1].url in body and opened[1].api_key in body
+            assert old.api_key not in body
+            await pilot.press("r", "enter")
+            await until(pilot, lambda: len(opened) == 3 and screen._server is opened[2])
+            assert opened[1].stopped
+        else:
+            assert old.alive() and old.url in body and opened[1].stopped
+            assert opened[1].api_key not in body

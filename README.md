@@ -84,6 +84,10 @@ If you already run llama.cpp, `toki serve --backend-url http://127.0.0.1:8080` s
 
 [API reference and authentication](https://tokirecur.com/docs/api) · [OpenCode setup](https://tokirecur.com/docs/quickstart#opencode) · [Deployment guide](https://tokirecur.com/docs/deploy)
 
+For a remote client, open **Public server** in the launcher or run `toki public-server` with `cloudflared` installed. The tunnel has its own API key and exposes only model discovery and inference routes. Press `r` and confirm in the launcher, or type `rotate` and press Enter in the CLI, to replace all public base URLs and the shared public API key. The old tunnel stops after the replacement is verified. Update remote clients with both new values. The model ID and local daemon credentials do not change.
+
+If you shared your local daemon key with a remote client using an older version, change that key separately.
+
 ## How does KV prefix caching work?
 
 Toki routes a request to a llama-server slot. If the rendered prompt starts with the same tokens already cached in that slot, llama-server can reuse their attention key/value state and process only the remaining prompt tokens. A miss follows normal prefill. This saves work **before generation**; it does not cache answers or make output tokens decode faster.

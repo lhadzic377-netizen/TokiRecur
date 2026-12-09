@@ -145,6 +145,7 @@ toki tap export --format sft --out training.jsonl</code></pre>
     <p>Recording is off by default. <code>toki tap on</code> starts storing new managed turns locally, <code>off</code> stops recording, and <code>clear</code> deletes existing recordings. See <a href="/docs/interfaces#recording">what gets recorded</a>.</p>
     <h2 id="openai-api-server">Daemon API</h2>
     <p><code>toki serve</code> runs only the daemon and defaults to <code>127.0.0.1:8787</code> with a backend URL of <code>http://127.0.0.1:8080</code>. Pass <code>--backend-url</code> explicitly if your backend runs on another port. <code>toki public-server</code> is a separate, opt-in public tunnel; see its help and the <a href="/docs/api#auth">authentication guidance</a> before using it.</p>
+    <p>The public tunnel has its own API key. Press <kbd>r</kbd> and confirm on the launcher's Public server screen, or type <code>rotate</code> and press Enter in the interactive <code>toki public-server</code> command. Update remote clients with the new base URL and API key. A failed rotation leaves the old tunnel up. Local daemon credentials and the served model ID stay the same.</p>
     <p>Source: <a href="https://github.com/lhadzic377-netizen/TokiRecur/blob/main/src/tokirecur/cli/__init__.py">CLI definitions</a>.</p>
 
     <p class="callout">Next: <a href="/docs/interfaces">Launcher &amp; shells</a>, the interactive UIs.</p>

@@ -196,19 +196,23 @@ def public_server(port: int | None, model: str | None) -> None:
     """Expose the daemon at a public HTTPS URL and print the credentials.
 
     A quick tunnel: a random hostname on port 443 that forwards to the
-    local daemon, with the daemon's bearer token as the credential.
+    local daemon, with a separate API key for each public tunnel.
     It is the same thing the launcher's "Public server" row does, for
     the times the screen is not the thing at hand - pasting the
     credentials into another app's custom-endpoint form, for one.
 
-    The hostname lives as long as this command does: Ctrl-C stops it.
+    Type rotate and press Enter to replace the public URL and API key.
+    Ctrl-C stops the tunnel.
     """
+    import queue
+    import threading
     import time as _time
 
-    from ..ctl import auth_token, daemon_reachable, load_registry, read_active
+    from ..ctl import configured_auth_token, daemon_reachable, load_registry, read_active
     from ..public_server import (
         PublicServerError,
         port_open,
+        rotate_public_server,
         start_public_server,
     )
 
@@ -226,32 +230,68 @@ def public_server(port: int | None, model: str | None) -> None:
             f"`toki model use {spec.name}`"
         )
     model_id = model or (spec.model_id if spec else active or "")
+
+    def show_credentials(server):
+        click.echo(server.credentials_text())
+        click.echo(f"\n{server.endpoints_text()}\n")
+        if server.verified is False:
+            click.echo(
+                f"warning: the public API key could not be verified through {server.url}; "
+                f"check the stack on 127.0.0.1:{daemon_port}.",
+                err=True,
+            )
+        else:
+            click.echo(f"live at {server.url}")
+
+    server = None
     try:
-        server = start_public_server(daemon_port, auth_token(), model_id)
-    except PublicServerError as e:
-        raise SystemExit(f"error: {e}") from None
-    click.echo(server.credentials_text())
-    click.echo("")
-    click.echo(server.endpoints_text())
-    click.echo("")
-    click.echo(f"live at {server.url}")
-    if server.verified is False:
-        click.echo(
-            f"warning: nothing answered through {server.url} yet — the "
-            f"stack on 127.0.0.1:{daemon_port} is not serving. Requests "
-            "will fail until it is back.",
-            err=True,
-        )
-    click.echo("ctrl-c stops the tunnel.")
-    # A quick tunnel outlives the stack it points at, and a dead origin
-    # answers 502 on every request while the hostname still looks fine.
-    # The tunnel stays up — the hostname is what gets pasted into an
-    # approval form — but the person is told when it points at nothing.
-    origin_up = port_open(daemon_port)
-    next_probe = _time.monotonic() + 5.0
-    try:
+        try:
+            server = start_public_server(daemon_port, configured_auth_token(), model_id)
+        except PublicServerError as e:
+            raise SystemExit(f"error: {e}") from None
+        show_credentials(server)
+        commands: queue.Queue[str] = queue.Queue(maxsize=1)
+        rotating = threading.Event()
+        stream = click.get_text_stream("stdin")
+        if stream.isatty():
+            click.echo("Type rotate and press Enter to replace the public URL and API key.")
+            click.echo("The old credentials stop working once the replacement is verified.")
+
+            def read_commands():
+                for line in stream:
+                    if rotating.is_set():
+                        continue
+                    try:
+                        commands.put_nowait(line.strip().lower())
+                    except queue.Full:
+                        pass
+
+            threading.Thread(target=read_commands, daemon=True).start()
+        click.echo("ctrl-c stops the tunnel.")
+        # Keep monitoring the origin while the terminal waits for input.
+        origin_up = port_open(daemon_port)
+        next_probe = _time.monotonic() + 5.0
         while True:
-            _time.sleep(1)
+            try:
+                command = commands.get_nowait()
+            except queue.Empty:
+                _time.sleep(0.25)
+            else:
+                if command == "rotate":
+                    click.echo("Verifying a new public URL and API key ...")
+                    rotating.set()
+                    try:
+                        server = rotate_public_server(server, configured_auth_token())
+                    except PublicServerError as e:
+                        click.echo(f"Rotation failed; previous credentials were not replaced: {e}",
+                                   err=True)
+                    else:
+                        click.echo("Public credentials rotated. Update connected apps.\n")
+                        show_credentials(server)
+                    finally:
+                        rotating.clear()
+                elif command:
+                    click.echo("Type rotate or press Ctrl-C to stop the tunnel.", err=True)
             if _time.monotonic() < next_probe:
                 continue
             next_probe = _time.monotonic() + 5.0
@@ -273,10 +313,11 @@ def public_server(port: int | None, model: str | None) -> None:
                     err=True,
                 )
     except KeyboardInterrupt:
-        click.echo("")
-        click.echo("stopping the tunnel ...")
-        server.stop()
-        click.echo("stopped.")
+        click.echo("\nstopping the tunnel ...")
+    finally:
+        if server is not None:
+            server.stop()
+            click.echo("stopped.")
 
 
 @cli.command()

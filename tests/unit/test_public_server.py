@@ -9,6 +9,7 @@ behind.
 
 import io
 
+import httpx
 import pytest
 
 from tokirecur import public_server as ps
@@ -57,10 +58,16 @@ def test_quick_tunnel_hostname_is_read_from_the_log():
         timeout=5, registered_grace=1, warm=False, verify=False,
     )
 
-    assert server.url == URL
-    assert server.process is proc
-    assert captured["argv"][:1] == ["/usr/bin/cloudflared"]
-    assert "http://127.0.0.1:8844" in captured["argv"]
+    try:
+        assert server.url == URL
+        assert server.process is proc
+        assert server.api_key != "k"
+        assert server.api_key not in repr(server)
+        assert captured["argv"][:1] == ["/usr/bin/cloudflared"]
+        assert server.gateway is not None
+        assert f"http://127.0.0.1:{server.gateway.port}" in captured["argv"]
+    finally:
+        server.stop()
 
 
 def test_the_three_api_surfaces_and_the_key_are_in_the_credentials():
@@ -132,14 +139,44 @@ def test_port_open_tells_the_truth():
     assert ps.port_open(9) is False
 
 
-def test_wait_until_live_reports_failure(monkeypatch):
-    """A route that never answers must be reported as unverified."""
-    import urllib.error
-    import urllib.request
+@pytest.mark.parametrize("status, verified", [(200, True), (401, False), (302, False), (502, False)])
+def test_wait_until_live_requires_a_successful_keyed_probe(monkeypatch, status, verified):
+    real_client = httpx.Client
 
-    def boom(*args, **kwargs):
-        raise urllib.error.URLError("no route")
+    def respond(request):
+        assert request.headers["authorization"] == "Bearer fake-public-key"
+        return httpx.Response(status, headers={"Location": "https://other.invalid/"})
 
-    monkeypatch.setattr(urllib.request, "urlopen", boom)
-    assert ps._wait_until_live("https://example.invalid/v1/models", "k",
-                               timeout=0.2) is False
+    def client(**kwargs):
+        assert not kwargs["follow_redirects"]
+        assert not kwargs["trust_env"]
+        return real_client(transport=httpx.MockTransport(respond), **kwargs)
+
+    monkeypatch.setattr(ps.httpx, "Client", client)
+    assert ps._wait_until_live(f"{URL}/v1/models", "fake-public-key", timeout=0.05) is verified
+
+
+@pytest.mark.parametrize("outcome", ["success", "unverified", "died", "same-url", "same-key"])
+def test_rotation_retires_only_the_verified_previous_tunnel(outcome):
+    current = ps.PublicServer(URL, "old-key", "model", 8844, process=FakeProc([]))
+    replacement = ps.PublicServer(
+        URL if outcome == "same-url" else "https://new.trycloudflare.com",
+        "old-key" if outcome == "same-key" else "new-key",
+        "model", 8844, process=FakeProc([], exit_code=1 if outcome == "died" else None),
+        verified=outcome != "unverified",
+    )
+
+    def starter(port, local_key, model):
+        assert current.alive()
+        assert (port, local_key, model) == (8844, "local-key", "model")
+        return replacement
+
+    if outcome == "success":
+        assert ps.rotate_public_server(current, "local-key", starter=starter) is replacement
+        assert current.process.terminated
+        assert replacement.alive()
+    else:
+        with pytest.raises(ps.PublicServerError):
+            ps.rotate_public_server(current, "local-key", starter=starter)
+        assert current.alive()
+        assert not replacement.alive()

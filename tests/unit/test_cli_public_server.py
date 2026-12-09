@@ -5,8 +5,11 @@ screen: the same quick tunnel, the same credentials, printed where
 they can be copied from.
 """
 
+import io
+import threading
 import time
 
+import click
 import pytest
 from click.testing import CliRunner
 
@@ -40,9 +43,9 @@ def one_model(tmp_path, monkeypatch):
 
 
 def _fake_starter(seen: dict):
-    def starter(port, api_key, model, **kwargs):
-        seen.update(port=port, api_key=api_key, model=model)
-        return PublicServer(url=URL, api_key=api_key, model=model, port=port)
+    def starter(port, daemon_token, model, **kwargs):
+        seen.update(port=port, model=model)
+        return PublicServer(url=URL, api_key="fake-public-key", model=model, port=port)
     return starter
 
 
@@ -68,6 +71,7 @@ def test_the_command_prints_the_credentials_and_the_endpoints(monkeypatch):
     assert f"{URL}/v1beta" in result.output
     assert "Anthropic" in result.output
     assert "generateContent" in result.output
+    assert "fake-public-key" in result.output
 
 
 def test_it_refuses_when_the_model_is_not_serving(monkeypatch):
@@ -107,3 +111,57 @@ def test_it_says_so_when_the_tunnel_did_not_answer(monkeypatch):
     assert result.exit_code == 0, result.output
     assert "warning" in result.output
     assert "9101" in result.output
+
+
+@pytest.mark.parametrize("verified", [True, False])
+def test_type_rotate_to_replace_the_displayed_credentials(monkeypatch, tmp_path, verified):
+    from tokirecur import public_server
+
+    class FakeTTY(io.StringIO):
+        def isatty(self):
+            return True
+
+    class Server(PublicServer):
+        stopped = False
+
+        def alive(self):
+            return not self.stopped
+
+        def stop(self, wait=4.0):
+            self.stopped = True
+
+    monkeypatch.setattr(click, "get_text_stream", lambda _: FakeTTY("rotate\n"))
+    auth = tmp_path / "local-auth"
+    auth.write_text("fake-local-key\n")
+    monkeypatch.setattr(ctl, "configured_auth_token", lambda: auth.read_text().strip())
+    monkeypatch.setattr(public_server, "port_open", lambda port: True)
+    opened = []
+
+    def starter(port, daemon_token, model):
+        assert daemon_token == "fake-local-key"
+        if opened:
+            assert opened[0].alive()
+        server = Server(f"https://fixture-{len(opened)}.trycloudflare.com",
+                        f"fake-public-key-{len(opened)}", model, port,
+                        verified=not opened or verified)
+        opened.append(server)
+        return server
+
+    def maybe_interrupt(_seconds):
+        if len(opened) == 2:
+            assert opened[0].stopped is verified
+            assert opened[1].stopped is not verified
+            raise KeyboardInterrupt
+        threading.Event().wait(0.01)
+
+    monkeypatch.setattr(public_server, "start_public_server", starter)
+    monkeypatch.setattr(time, "sleep", maybe_interrupt)
+    result = CliRunner().invoke(cli, ["public-server"])
+    assert result.exit_code == 0, result.output
+    assert all(server.stopped for server in opened)
+    assert opened[0].api_key in result.output
+    assert (opened[1].api_key in result.output) is verified
+    assert ("Rotation failed" in result.output) is not verified
+    assert ("Public credentials rotated" in result.output) is verified
+    assert "fake-local-key" not in result.output
+    assert auth.read_text() == "fake-local-key\n"

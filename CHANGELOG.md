@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+- Rotate the public server's URL and API key from the launcher or interactive
+  CLI. Each tunnel has its own key, and a failed rotation keeps the previous
+  tunnel running without changing local daemon credentials.
+
 ### Changed
 - Build the ROCm container with upstream llama.cpp `b13077`, without the
   historical KV patch. The binary installer still selects the newest
