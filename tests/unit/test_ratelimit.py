@@ -47,6 +47,17 @@ class TestRateLimiter:
         # 'a' should now have a fresh bucket (1 token available).
         assert rl.check("a") is True
 
+    def test_eviction_drops_least_recently_used_key(self):
+        rl = RateLimiter(burst=1, refill_rate=0.001, max_keys=2)
+        rl.check("a")
+        rl.check("b")
+        rl.check("a")  # 'a' is used again, so 'b' is now least recently used
+        rl.check("c")  # evicts 'b', not 'a'
+        # 'a' kept its spent bucket: no fresh token.
+        assert rl.check("a") is False
+        # 'b' was evicted, so it starts over with a full bucket.
+        assert rl.check("b") is True
+
     def test_malformed_env_falls_back(self, monkeypatch):
         monkeypatch.setenv("TOKI_RATE_LIMIT_BURST", "not-a-number")
         rl = RateLimiter()  # no explicit args → reads env

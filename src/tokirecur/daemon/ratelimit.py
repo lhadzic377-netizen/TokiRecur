@@ -16,6 +16,7 @@ import logging
 import os
 import threading
 import time
+from collections import OrderedDict
 
 logger = logging.getLogger(__name__)
 
@@ -81,22 +82,18 @@ class RateLimiter:
         self.burst = burst
         self.refill_rate = refill_rate
         self.max_keys = max_keys
-        self._buckets: dict[str, TokenBucket] = {}
+        self._buckets: OrderedDict[str, TokenBucket] = OrderedDict()
         self._lock = threading.Lock()
 
     def check(self, key: str) -> bool:
         """Return True if the request is allowed, False if rate-limited."""
         with self._lock:
-            if key not in self._buckets:
-                # Insertion-order dict: the first-inserted key is the
-                # one we saw longest ago. New clients are appended at
-                # the end; evicting the front is therefore least-
-                # recently-seen, which is the right eviction for a
-                # rate-limiter memory bound (an active client keeps
-                # reusing its bucket via the `bucket = ...` line below,
-                # so it never gets re-inserted and never moves).
+            bucket = self._buckets.get(key)
+            if bucket is None:
                 if len(self._buckets) >= self.max_keys:
-                    self._buckets.pop(next(iter(self._buckets)))
-                self._buckets[key] = TokenBucket(self.burst, self.refill_rate)
-            bucket = self._buckets[key]
+                    self._buckets.popitem(last=False)
+                bucket = TokenBucket(self.burst, self.refill_rate)
+                self._buckets[key] = bucket
+            else:
+                self._buckets.move_to_end(key)
         return bucket.try_consume(1.0)

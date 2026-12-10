@@ -16,6 +16,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   historical KV patch. The binary installer still selects the newest
   compatible build by default.
 
+### Fixed
+- The daemon's rate limiter now evicts the least recently used client when
+  it reaches its key limit. Before, it evicted the oldest client by first
+  sight, so an active client could lose its spent bucket and get a fresh one.
+
 ## [0.4.0] - 2026-12-08
 
 ### Added
