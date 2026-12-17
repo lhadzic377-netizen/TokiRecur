@@ -560,7 +560,7 @@ def hardware(as_json: bool) -> None:
     import json
     import socket
 
-    from ..ctl import _available_gb, _estimate_need, _spec_is_image, load_registry
+    from ..ctl import _available_gb, _estimate_need, load_registry
     from ..hardware import profile_box
     try:
         prof = profile_box(force=False)
@@ -601,10 +601,7 @@ def hardware(as_json: bool) -> None:
         up = _up(spec.llama_port)
         rows.append({
             "name": spec.name,
-            "kind": "image" if _spec_is_image(spec) else ("decider" if any(
-                k in f"{spec.name} {spec.model_id}".lower()
-                for k in ("clef", "decision", "decider", "laya")) else (
-                "vision" if spec.mmproj else "chat")),
+            "kind": _model_kind(spec),
             "need_gb": need,
             "up": up,
             # Running stacks already hold their memory: they always "fit".
@@ -1379,11 +1376,34 @@ def _model_kind(s) -> str:
 def _model_json_row(s, active_name: str | None) -> dict:
     """One registry row for machine clients (desktop selection panel)."""
     size_gb: float | None = None
+    gguf_path: Path | None = None
     try:
         from ..ctl import resolve_gguf_path
-        size_gb = round(resolve_gguf_path(s).stat().st_size / 1e9, 1)
+        gguf_path = resolve_gguf_path(s)
+        st_size = gguf_path.stat().st_size
+        if st_size >= 1_000_000:
+            size_gb = round(st_size / 1e9, 1)
     except Exception:
         pass
+    kind = _model_kind(s)
+    supported = True
+    if kind in ("chat", "vision", "decider") and gguf_path is not None:
+        try:
+            from ..arch import binary_supports_arch, binary_supports_memt
+            from ..ctl import _resolve_binary
+            from ..ggufmeta import read_gguf_meta
+            from ..memt import has_memt_weights
+
+            binary = _resolve_binary(s)
+            arch = read_gguf_meta(gguf_path).architecture
+            if binary_supports_arch(binary, arch) is False:
+                supported = False
+            elif has_memt_weights(gguf_path) and binary_supports_memt(binary) is False:
+                supported = False
+        except Exception:
+            pass
+    elif kind == "adapter":
+        supported = False
     return {
         "name": s.name,
         "label": s.label,
@@ -1392,13 +1412,14 @@ def _model_json_row(s, active_name: str | None) -> dict:
         "model_id": s.model_id,
         "ctx_size": s.ctx_size,
         "kv": s.kv,
-        "kind": _model_kind(s),
+        "kind": kind,
         "size_gb": size_gb,
         "vision": bool(getattr(s, "mmproj", "")),
         "mmproj_present": bool(
             getattr(s, "mmproj", "") and Path(s.mmproj).exists()
         ),
         "active": s.name == active_name,
+        "supported": supported,
     }
 
 
@@ -4367,12 +4388,9 @@ def tap_export(
 
 
 def _version() -> str:
-    try:
-        from importlib.metadata import version
+    from .. import __version__
 
-        return version("tokirecur")
-    except Exception:
-        return "0.1.0"  # running from source without an install
+    return __version__
 
 
 def main() -> int:
@@ -4419,6 +4437,17 @@ def main() -> int:
     # Backward-compat: `toki --workload X --max-tokens N` is the
     # default-benchmark shortcut. Detect flags and route accordingly.
     if sys.argv[1] not in cli.commands and sys.argv[1].startswith("-"):
+        first = sys.argv[1].partition("=")[0]
+        for param in cli.params:
+            if not isinstance(param, click.Option):
+                continue
+            if first in param.opts or (
+                param.count and any(
+                    len(opt) == 2 and first == "-" + opt[1] * (len(first) - 1)
+                    for opt in param.opts
+                )
+            ):
+                return cli(obj={})
         return run_default_benchmark()
     if sys.argv[1] not in cli.commands:
         # Truly unknown subcommand — say so, then show what there is.

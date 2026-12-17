@@ -315,6 +315,9 @@ class DaemonClient:
         error_msg: str | None = None
         prompt_tokens = 0
         cache_verdict: dict | None = None
+        finished = False
+        stream_failed = False
+        failure_detail: list[str] = []
         # Raw mode bypasses the daemon (no auth needed for loopback).
         # Cached mode forwards the token (TUI shares auth file with daemon).
         auth_for_request = self._auth_token if mode == "cached" else None
@@ -354,14 +357,37 @@ class DaemonClient:
                         pending += chunk_text
                         lines, pending = _split_sse(pending)
                         for line in lines:
-                            if not line.strip():
+                            if not line.startswith("data:"):
                                 continue
-                            if line.startswith("data: "):
-                                line = line[6:]
-                            if line.strip() in ("[DONE]", ""):
-                                continue
+                            line = line[5:].strip()
+                            if line == "[DONE]":
+                                finished = True
+                                break
                             obj = _parse_sse_line(line)
-                            if obj is None:
+                            if not isinstance(obj, dict):
+                                continue
+                            if error := obj.get("error"):
+                                message = error.get("message") if isinstance(error, dict) else error
+                                yield {
+                                    "event": "error",
+                                    "message": str(message or "Response failed."),
+                                }
+                                return
+                            choices = obj.get("choices") or []
+                            finish = obj.get("finish_reason")
+                            first_choice = (
+                                choices[0] if isinstance(choices, list) and choices else None
+                            )
+                            if isinstance(first_choice, dict):
+                                finish = first_choice.get("finish_reason") or finish
+                            if finish or obj.get("stop"):
+                                finished = True
+                            # The daemon sends a finish_reason=error frame
+                            # before sending the explanation in a delta.
+                            if finish == "error":
+                                stream_failed = True
+                            if stream_failed:
+                                failure_detail.append(_extract_text(obj))
                                 continue
                             usage = obj.get("usage")
                             if isinstance(usage, dict):
@@ -386,8 +412,9 @@ class DaemonClient:
                                     first_token_at = _now()
                                 reasoning_chunks.append(reasoning)
                                 yield {"event": "reasoning", "content": reasoning}
-                            if obj.get("stop") or obj.get("finish_reason"):
-                                break
+                        else:
+                            continue
+                        break
         except Exception as e:  # noqa: BLE001
             error_msg = f"{type(e).__name__}: {e}"
             yield {"event": "error", "message": error_msg}
@@ -405,6 +432,14 @@ class DaemonClient:
                     else {"hit": False, "skipped_tokens": 0}
                 ),
                 "error": error_msg,
+            }
+            return
+
+        if stream_failed or not finished:
+            yield {
+                "event": "error",
+                "message": ("".join(failure_detail) or "Response failed.")
+                if stream_failed else "Response ended before completion.",
             }
             return
 

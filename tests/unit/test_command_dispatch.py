@@ -41,6 +41,22 @@ def test_an_unknown_command_still_shows_the_help(monkeypatch):
     assert code == 2
 
 
+@pytest.mark.parametrize("options", [
+    ["--db", "state/index.sqlite"], ["--db=state/index.sqlite"],
+    ["--cache-dir", "state/blobs"], ["--verbose"], ["-vv"],
+])
+def test_global_options_reach_the_daemon_command(options, monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["toki", *options, "serve", "--help"])
+
+    with pytest.raises(SystemExit) as exit:
+        main()
+
+    assert exit.value.code == 0
+    assert "--backend-url" in capsys.readouterr().out
+
+
 def test_the_dispatch_asks_the_registered_commands(monkeypatch):
     """The list of known commands is the registration, not a copy of it."""
     from tokirecur import cli as cli_mod

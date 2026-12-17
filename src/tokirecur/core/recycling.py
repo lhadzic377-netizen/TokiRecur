@@ -535,7 +535,12 @@ class RecyclingEngine:
         # The embedding is a forward pass on the same backend the model
         # is served from. The token list is already known, so it is
         # handed over instead of being tokenized a second time.
-        new_embedding = self._embed(tokenize_text, new_tokens)
+        try:
+            new_embedding = self._embed(tokenize_text, new_tokens)
+        except BaseException:
+            with self._state_lock:
+                self._busy_slots.discard(slot_id)
+            raise
         return new_tokens, new_embedding, slot_id, reuse_depth, spilled, cache_prompt, cache_id
 
     def _embed(self, text: str, tokens: list[int]) -> list[float]:
@@ -741,15 +746,21 @@ class RecyclingEngine:
         # slot; run it off the event loop so a streaming request does not
         # stall every other request and health check (the sync serve_chat
         # path is offloaded the same way by the API layer).
-        new_tokens, new_embedding, slot_id, reuse_depth, spilled, cache_prompt, cache_id = (
-            await asyncio.to_thread(
-                self._route_request,
-                tokenize_text=routing_text,
-                max_slots=max_slots,
-                session_id=session_id,
-                max_context_tokens=max_context_tokens,
-            )
-        )
+        routing = asyncio.create_task(asyncio.to_thread(
+            self._route_request,
+            tokenize_text=routing_text,
+            max_slots=max_slots,
+            session_id=session_id,
+            max_context_tokens=max_context_tokens,
+        ))
+        try:
+            routed = await asyncio.shield(routing)
+        except asyncio.CancelledError:
+            # Cancelling the await cannot stop the worker thread from
+            # claiming a slot. Release it when routing gives up ownership.
+            routing.add_done_callback(self._release_abandoned_route)
+            raise
+        new_tokens, new_embedding, slot_id, reuse_depth, spilled, cache_prompt, cache_id = routed
 
         backend_result: dict[str, Any] | None = None
         upstream = self.backend.complete_openai_stream(
@@ -833,6 +844,13 @@ class RecyclingEngine:
                     )
             raise
         yield {"kind": "result", "result": result}
+
+    def _release_abandoned_route(self, routing: asyncio.Future) -> None:
+        if routing.cancelled() or routing.exception() is not None:
+            return
+        slot_id = routing.result()[2]
+        with self._state_lock:
+            self._busy_slots.discard(slot_id)
 
     def _init_slot_state(self) -> None:
         """Initialise per-slot state maps. Idempotent; safe to call

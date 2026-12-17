@@ -1632,6 +1632,35 @@ def create_app(
             seconds,
         )
 
+    def _daemon_spec(specs: list[Any]) -> Any:
+        """The registry spec THIS daemon was started for.
+
+        Never confuses this daemon's own model with whatever global
+        `active-model` points to when multiple models run side by side.
+        """
+        env_name = (os.environ.get("TOKI_MODEL_NAME") or "").strip().lower()
+        if env_name:
+            for s in specs:
+                if str(getattr(s, "name", "")).strip().lower() == env_name:
+                    return s
+        env_id = (os.environ.get("TOKI_MODEL_ID") or "").strip().lower()
+        if env_id:
+            for s in specs:
+                if str(getattr(s, "model_id", "")).strip().lower() == env_id:
+                    return s
+        served = _served_model_id()
+        if served:
+            matched = _served_spec(specs, served)
+            if matched is not None:
+                return matched
+        backend_url = str(getattr(backend, "base_url", "") or "").rstrip("/").lower()
+        if backend_url:
+            for s in specs:
+                if str(getattr(s, "llama_url", "") or "").rstrip("/").lower() == backend_url:
+                    if not served or _same_model(s, served):
+                        return s
+        return None
+
     def _served_model_id() -> str | None:
         """The id THIS daemon's llama-server actually serves, cached.
 
@@ -1642,15 +1671,15 @@ def create_app(
         answered as lfm2.5 all session). The backend is the only honest
         source, and its id is fixed for the daemon's lifetime, so probe
         once and cache. While the backend has not answered yet, fall back
-        to the marker but retry the probe at most every 10s instead of
-        stalling every request on a 3s timeout.
+        to this daemon's own env model id before the global marker.
         """
         cached, ts = getattr(app.state, "served_model_id", (None, 0.0))
         now = time.time()
         if cached:
             return cached
+        env_fallback = (os.environ.get("TOKI_MODEL_ID") or "").strip() or None
         if now - ts < 10.0:
-            return _active_model_id()
+            return env_fallback or _active_model_id()
         # Negative-cache first: a probe that fails must not be retried on
         # every request; a success overwrites it immediately below.
         app.state.served_model_id = (None, now)
@@ -1658,7 +1687,7 @@ def create_app(
         if mid:
             app.state.served_model_id = (mid, now)
             return mid
-        return _active_model_id()
+        return env_fallback or _active_model_id()
 
     def _model_info_entry() -> dict:
         """OpenAI-format model entry advertising the REAL context window.
@@ -1672,15 +1701,26 @@ def create_app(
         llama.cpp's own `meta.n_ctx` field is ignored by those probes.
         """
         ctx = _max_context_ceiling()
-        # The id a client is CONFIGURED with is the registry's model_id
-        # (that is what the writers put in every client config), while
-        # the backend reports the id of the weights it loaded. They
-        # differ — "minicpm5-1b-q4_k_m" vs "MiniCPM5-1B-Q4_K_M" — and a
-        # harness that looks up its configured id in /v1/models (codex
-        # does) then finds nothing and falls back to guessed metadata.
-        # Advertise the registry id; the served id stays listed too.
-        registry_id = _active_model_id()
+        try:
+            from ..ctl import load_registry
+            specs = load_registry()
+        except Exception:
+            specs = []
+        spec = _daemon_spec(specs) if specs else None
         served_id = _served_model_id()
+        active_id = _active_model_id()
+        same_as_served = bool(
+            active_id
+            and (
+                not served_id
+                or active_id.strip().lower() == served_id.strip().lower()
+            )
+        )
+        registry_id = (
+            getattr(spec, "model_id", None)
+            if spec is not None
+            else (active_id if same_as_served else None)
+        )
         entry: dict[str, Any] = {
             "id": registry_id or served_id or "default",
             "object": "model",
@@ -1698,7 +1738,8 @@ def create_app(
         # to start from the stack's setting can read it here instead of
         # guessing one.
         effort = _stack_effort()
-        if effort:
+        levels = getattr(spec, "reasoning_efforts", None) or [] if spec is not None else []
+        if effort and (not levels or effort in levels):
             entry["reasoning_effort"] = effort
         return entry
 
@@ -1723,11 +1764,14 @@ def create_app(
             specs = load_registry()
         except Exception:
             return entries
-        served = _served_model_id()
+        spec = _daemon_spec(specs)
         for variant in expand_variants(specs):
             if variant.effort is None:
                 continue
-            if served and not _same_model(variant.spec, served):
+            if spec is not None:
+                if variant.spec.name != spec.name:
+                    continue
+            elif served and not _same_model(variant.spec, served):
                 continue
             sibling = dict(entry)
             sibling["id"] = variant.model_id
@@ -2746,7 +2790,9 @@ def create_app(
         active_model = _served_model_id()
         effort = _resolve_effort(req.model, req.reasoning_effort, active_model)
         if effort is None:
-            effort = _stack_effort()
+            stack_effort = _stack_effort()
+            if stack_effort:
+                effort = _resolve_effort(req.model, stack_effort, active_model)
         # Thinking follows the effort: "none" is thinking off, every other
         # level turns it on. A client that sent its own chat_template_kwargs
         # keeps them.

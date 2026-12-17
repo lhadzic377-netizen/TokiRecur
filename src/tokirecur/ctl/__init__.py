@@ -3113,11 +3113,19 @@ def _spec_is_image(spec: ModelSpec) -> bool:
 
 def _sd_binary() -> str:
     """The sd-server this install built, mirroring llama-server's
-    state-bin convention; PATH only as a fallback."""
-    state_bin = Path.home() / ".local/state/tokirecur/bin/sd-server"
-    if state_bin.is_file():
-        return str(state_bin)
-    return "sd-server"
+    state-bin convention; survives backend-builds symlink swaps and falls
+    back to local sd.cpp builds or PATH."""
+    name = "sd-server.exe" if os.name == "nt" else "sd-server"
+    for candidate in (
+        STATE_ROOT / "bin" / name,
+        STATE_ROOT / "sd" / name,
+        Path.home() / ".local/state/tokirecur/sd" / name,
+        Path.home() / "sd.cpp/build/bin" / name,
+        Path.home() / "stable-diffusion.cpp/build/bin" / name,
+    ):
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return shutil.which("sd-server") or "sd-server"
 
 
 def _sd_args(spec: ModelSpec) -> list[str]:
@@ -4758,6 +4766,8 @@ def start_model(spec: ModelSpec, wait: bool = True) -> None:
         env = {
             **os.environ,
             "TOKI_BACKEND_URL": spec.llama_url,
+            "TOKI_MODEL_NAME": spec.name,
+            "TOKI_MODEL_ID": spec.model_id,
             "TOKI_MAX_CONTEXT_TOKENS": str(effective),
             "TOKI_MAX_SLOTS": str(slots),
             "TOKI_REASONING": spec.reasoning,

@@ -22,9 +22,11 @@ def _run(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_module_entry_point_prints_version():
+    from tokirecur import __version__
+
     proc = _run("--version")
     assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.strip().startswith("toki, version ")
+    assert proc.stdout.strip() == f"toki, version {__version__}"
 
 
 def test_module_entry_point_help_names_the_program():

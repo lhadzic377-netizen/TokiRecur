@@ -38,7 +38,10 @@ cmake .. \
 cmake --build . --config Release --target sd-cli sd-server -j"$(nproc)"
 
 BIN_DIR="$HOME/.local/state/tokirecur/bin"
-mkdir -p "$BIN_DIR"
+SD_DIR="$HOME/.local/state/tokirecur/sd"
+mkdir -p "$BIN_DIR" "$SD_DIR"
+install -m 0755 "$BUILD/bin/sd-cli" "$SD_DIR/sd-cli"
+install -m 0755 "$BUILD/bin/sd-server" "$SD_DIR/sd-server"
 install -m 0755 "$BUILD/bin/sd-cli" "$BIN_DIR/sd-cli"
 install -m 0755 "$BUILD/bin/sd-server" "$BIN_DIR/sd-server"
-echo "installed sd-cli + sd-server -> $BIN_DIR"
+echo "installed sd-cli + sd-server -> $SD_DIR and $BIN_DIR"

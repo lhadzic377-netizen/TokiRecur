@@ -158,3 +158,74 @@ def test_every_level_is_forwarded(tmp_path, monkeypatch, level):
     client = _client(tmp_path, monkeypatch, observed)
     _post(client, reasoning_effort=level)
     assert observed["effort"] == level
+
+
+def test_companion_daemon_reports_its_own_model_not_global_active(tmp_path, monkeypatch):
+    """A companion daemon (e.g. Qwen4 started via `toki model load`) must
+    report its own model in /v1/models even when `active-model` points at
+    another running model."""
+    reg = tmp_path / "models.yaml"
+    reg.write_text(
+        "models:\n"
+        "- name: qwen3.5-2b\n"
+        "  gguf: /models/2b.gguf\n"
+        "  llama_port: 8095\n"
+        "  daemon_port: 8794\n"
+        "  ctx_size: 200000\n"
+        "  parallel: 2\n"
+        "  kv: f16\n"
+        "  max_tokens: 16384\n"
+        "  model_id: qwen3.5-2b-q4_k_m\n"
+        "- name: qwen4-35b\n"
+        "  gguf: /models/qwen4.gguf\n"
+        "  llama_port: 8160\n"
+        "  daemon_port: 8859\n"
+        "  ctx_size: 262144\n"
+        "  parallel: 2\n"
+        "  kv: f16\n"
+        "  max_tokens: 16384\n"
+        "  model_id: qwen4-35b-a3b-q4_k_m\n"
+        "  reasoning_efforts: [none, low, high, xhigh]\n"
+    )
+    monkeypatch.setattr("tokirecur.ctl.DEFAULT_REGISTRY", reg, raising=False)
+    marker = tmp_path / "active-model"
+    marker.write_text("qwen3.5-2b\n")
+    monkeypatch.setattr("tokirecur.ctl.ACTIVE_MARKER", marker, raising=False)
+    effort_marker = tmp_path / "active-effort"
+    effort_marker.write_text("medium\n")
+    monkeypatch.setattr("tokirecur.ctl._active_effort_path", lambda: effort_marker, raising=False)
+    monkeypatch.setenv("TOKI_MODEL_NAME", "qwen4-35b")
+    monkeypatch.setenv("TOKI_MODEL_ID", "qwen4-35b-a3b-q4_k_m")
+
+    observed: dict = {}
+    backend = LlamaServerBackend(base_url="http://127.0.0.1:8160")
+    app = create_app(
+        backend=backend, index=Index(), cache_dir=tmp_path,
+        enable_auth=False, enable_rate_limit=False,
+    )
+
+    def fake_serve_chat(self, messages, *, max_tokens, **kw):
+        observed["effort"] = kw.get("reasoning_effort")
+        return RecyclingResult(
+            hit=False, soft_hit=False, cache_id=None, reuse_depth=0,
+            embedding_similarity=0.0, prefilled_tokens=4, skipped_tokens=0,
+            generated_tokens=2, ttft_ms=5.0, total_ms=10.0,
+            prefill_tokens_per_sec=100.0, generated_tokens_per_sec=50.0,
+            output_text="OK", reasoning="",
+            slot_id=0, spilled=False, tool_calls=None, finish_reason="stop",
+        )
+
+    monkeypatch.setattr(RecyclingEngine, "serve_chat", fake_serve_chat)
+    client = TestClient(app)
+    listed = client.get("/v1/models").json()["data"]
+    ids = [m["id"] for m in listed]
+    assert ids[0] == "qwen4-35b-a3b-q4_k_m"
+    assert "qwen3.5-2b-q4_k_m" not in ids
+    assert "qwen4-35b-a3b-q4_k_m:high" in ids
+    # Active effort "medium" is unsupported on qwen4 -> must be dropped, never forwarded.
+    res = client.post("/v1/chat/completions", json={
+        "model": "qwen4-35b-a3b-q4_k_m",
+        "messages": [{"role": "user", "content": "hi"}],
+    })
+    assert res.status_code == 200
+    assert observed["effort"] is None

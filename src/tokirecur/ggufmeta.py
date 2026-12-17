@@ -347,6 +347,12 @@ def _read_gguf_meta(path: Path | str) -> GgufMeta:
 #: family files carry one of these in `general.architecture`.
 STT_ARCHITECTURES = ("whisper", "parakeet", "nemo", "canary", "moonshine")
 
+#: GGUF architectures that are standalone TTS engines rather than chats.
+TTS_ARCHITECTURES = ("breeze-tts", "breeze-tts-2", "breeze_tts")
+
+#: GGUF architectures that are speculative-decoding drafts / adapters, not standalone chat models.
+ADAPTER_ARCHITECTURES = ("dflash", "dspine", "adapter")
+
 #: Diffusion image architectures, for GGUFs that name-match nothing.
 IMAGE_ARCHITECTURES = ("stable-diffusion", "flux", "sd1", "sdxl", "qwen-image")
 
@@ -594,8 +600,12 @@ def classify_kind(architecture: str | None, audio_category: str | None = None) -
     arch = (architecture or "").lower()
     if arch == "audiocpp" or (audio_category in ("tts", "stt")):
         return audio_category if audio_category in ("tts", "stt") else "tts"
+    if arch in TTS_ARCHITECTURES:
+        return "tts"
     if arch in STT_ARCHITECTURES:
         return "stt"
+    if arch in ADAPTER_ARCHITECTURES:
+        return "adapter"
     if arch in IMAGE_ARCHITECTURES:
         return "image"
     return None

@@ -643,6 +643,30 @@ class TestChatStreamRawCacheFlag:
         assert roles == ["user", "user"], f"expected history+prompt, got {roles}"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("tail", "error"), [
+    ("", "Response ended before completion."),
+    ('data: {"choices":[{"delta":{},"finish_reason":"error"}]}\n\n'
+     'data: {"choices":[{"delta":{"content":"[daemon error: backend lost]"}}]}\n\n'
+     'data: [DONE]\n\n', "backend lost"),
+])
+async def test_partial_http_200_stream_is_not_a_success(monkeypatch, tail, error):
+    import httpx
+
+    def respond(_request):
+        body = 'data: {"choices":[{"delta":{"content":"partial text"}}]}\n\n' + tail
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+    monkeypatch.setattr(
+        "tokirecur.tui.client._make_client",
+        lambda *a: httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    )
+    events = [ev async for ev in DaemonClient().chat_stream("hi", mode="cached", session_id="s")]
+    assert [ev["content"] for ev in events if ev["event"] == "token"] == ["partial text"]
+    assert [ev["message"] for ev in events if ev["event"] == "error"]
+    assert error in next(ev["message"] for ev in events if ev["event"] == "error")
+
+
 class TestChatStreamPromptTokens:
     """The final SSE usage chunk must surface as prompt_tokens in the
     done event, so the TUI can render 'in N tok' per message."""

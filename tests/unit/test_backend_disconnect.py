@@ -250,6 +250,53 @@ def test_engine_releases_slot_when_stream_is_abandoned():
     asyncio.run(scenario())
 
 
+@pytest.mark.asyncio
+async def test_cancel_while_routing_releases_the_slot():
+    entered = threading.Event()
+    resume = threading.Event()
+
+    class SlowEmbedding(_HangingBackend):
+        def embed(self, text, tokens=None):
+            entered.set()
+            assert resume.wait(3)
+            return super().embed(text, tokens=tokens)
+
+    engine = RecyclingEngine(SlowEmbedding(), _NullIndex())
+    messages = [{"role": "user", "content": "hi"}]
+    stream = engine.serve_chat_stream(messages, max_slots=1)
+    first = asyncio.create_task(anext(stream))
+    try:
+        assert await asyncio.to_thread(entered.wait, 2)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(first, timeout=1)
+    finally:
+        resume.set()
+        await stream.aclose()
+
+    async def wait_until_released():
+        while engine._busy_slots:
+            await asyncio.sleep(0.005)
+
+    await asyncio.wait_for(wait_until_released(), timeout=1)
+    retry = engine.serve_chat_stream(messages, max_slots=1)
+    try:
+        assert await asyncio.wait_for(anext(retry), timeout=1) == {"kind": "delta", "delta": "hi"}
+    finally:
+        await retry.aclose()
+
+
+def test_engine_releases_slot_when_embedding_fails():
+    class FailedEmbedding(_HangingBackend):
+        def embed(self, text, tokens=None):
+            raise RuntimeError("embedding failed")
+
+    engine = RecyclingEngine(FailedEmbedding(), _NullIndex())
+    with pytest.raises(RuntimeError, match="embedding failed"):
+        engine.serve_chat([{"role": "user", "content": "hi"}], max_slots=1)
+    assert not engine._busy_slots
+
+
 def test_engine_releases_slot_when_backend_fails():
     """A failed call must not leave its slot claimed either."""
     engine = RecyclingEngine(_FailingBackend(), _NullIndex())

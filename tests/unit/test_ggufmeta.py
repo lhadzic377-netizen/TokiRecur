@@ -200,3 +200,11 @@ def test_zero_kv_heads_is_still_read(tmp_path, head_kv, expected):
         "llama.attention.head_count_kv": head_kv,
     })
     assert read_gguf_meta(p).n_head_kv == expected
+
+
+def test_tts_and_adapter_architectures_are_classified():
+    from tokirecur.ggufmeta import classify_kind
+
+    assert classify_kind("breeze-tts-2") == "tts"
+    assert classify_kind("dflash") == "adapter"
+    assert classify_kind("qwen4exp") is None
