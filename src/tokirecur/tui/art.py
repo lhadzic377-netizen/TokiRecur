@@ -29,6 +29,8 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, Any
 
+from . import palette as _generated
+
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from textual.theme import Theme
 
@@ -36,28 +38,9 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 DEFAULT_THEME = "default"
 
-DEFAULT_PALETTE: dict[str, str] = {
-    "BG": "#000000",
-    "SURFACE": "#121212",
-    "BORDER": "#2b2b2b",
-    "BORDER_HI": "#3d3d3d",
-    "YELLOW": "#ffd60a",
-    "AMBER": "#b8860b",
-    "YELLOW_DIM": "#7a6a00",
-    "TEXT": "#f0ece0",
-    "MUTED": "#9a967f",
-    "GREEN": "#4ade80",
-    "RED": "#ff6b8b",
-    "BLUE": "#5a7adb",
-    "PURPLE": "#c084fc",
-    # The scene: a sky, a sun, a sand, a sea. The house style has no
-    # scene, so these follow its single accent.
-    "SKY": "#12121c",
-    "SUN": "#ffd60a",
-    "SAND": "#b8860b",
-    "SEA": "#5a7adb",
-    "CHROME": "#f0ece0",
-}
+# The house palette is generated from the design tokens (tui/palette.py),
+# so the terminal, the desktop app and the phone share one set of colours.
+DEFAULT_PALETTE: dict[str, str] = dict(_generated.DEFAULT_PALETTE)
 
 #: The semantic colours every theme shares: health, cache hits, modes.
 _SEMANTIC = {
@@ -113,6 +96,8 @@ def _palette(
 #: Every theme, by name. The names are the clients toki launches.
 THEMES: dict[str, dict[str, str]] = {
     "default": dict(DEFAULT_PALETTE),
+    # The light house palette, from the same tokens as the dark one.
+    "light": dict(_generated.LIGHT_PALETTE),
     # Anthropic's warm clay on a dark ground.
     "claude": _palette(
         "#1b1a18", "#262421", "#3d3833", "#57514a",
@@ -286,6 +271,10 @@ THEMES: dict[str, dict[str, str]] = {
         chrome="#e8e4f2",
     ),
 }
+
+#: Themes whose canvas is light. Textual needs to know, because its own
+#: derived shades (hover, scrollbars, the boost) go the other way on light.
+LIGHT_THEMES = frozenset({"light"})
 
 #: The wordmark font per theme. The house style uses pyfiglet's
 #: "standard"; a theme can pick a heavier, more poster-like face -
@@ -470,6 +459,31 @@ _VARIABLE_SLOTS = {
 }
 
 
+def _tokens() -> dict[str, str] | None:
+    """The design tokens behind the active theme, when it has any."""
+    return {"default": _generated.DARK, "light": _generated.LIGHT}.get(_active_theme_name())
+
+
+def tone(name: str) -> str:
+    """A tonal step the palette has no slot for.
+
+    ``block`` is the quiet raised block a person's own turn sits in,
+    ``field`` the brightest surface (the composer), ``sunken`` the
+    side panels. The house palettes read them from the design tokens; a
+    client-brand theme has no such tokens, so they are mixed from its
+    surface and text so that they still step the same way.
+    """
+    tokens = _tokens()
+    if tokens is not None:
+        return tokens[{
+            "block": "bg.raised2", "field": "bg.input", "sunken": "bg.sidebar",
+        }[name]]
+    amount = {"block": 0.07, "field": 0.12, "sunken": 0.0}[name]
+    if name == "sunken":
+        return _mix(palette()["BG"], palette()["SURFACE"], 0.5)
+    return _mix(palette()["SURFACE"], palette()["TEXT"], amount)
+
+
 def theme_variables() -> dict[str, str]:
     """Our palette as the CSS variables the stylesheets resolve.
 
@@ -478,7 +492,11 @@ def theme_variables() -> dict[str, str]:
     text, the two borders, the dim accent, the scene colours.
     """
     pal = palette()
-    return {name: pal[slot] for name, slot in _VARIABLE_SLOTS.items()}
+    out = {name: pal[slot] for name, slot in _VARIABLE_SLOTS.items()}
+    out["block"] = tone("block")
+    out["field"] = tone("field")
+    out["sunken"] = tone("sunken")
+    return out
 
 
 def themed_root(css: str, variables: dict[str, str]) -> str:
@@ -533,7 +551,7 @@ def textual_theme() -> Theme:
         # The boosted surface is the one a dialog sits on: a shade above
         # the surface, the way Textual's boost is above its panel.
         boost=_mix(pal["SURFACE"], pal["TEXT"], 0.12),
-        dark=True,
+        dark=_active_theme_name() not in LIGHT_THEMES,
         variables=theme_variables(),
     )
 

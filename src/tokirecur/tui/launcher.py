@@ -90,22 +90,85 @@ Screen {
     color: $text;
 }
 
-#pane {
-    width: 100%;
+#body {
     height: 1fr;
+}
+
+#pane {
+    width: 1fr;
+    height: 100%;
     color: $muted;
     padding: 0;
 }
 
+#detail {
+    width: 44;
+    height: 100%;
+    background: $sunken;
+    color: $text;
+    padding: 1 2;
+    display: none;
+}
+
+#filter {
+    height: 1;
+    padding: 0 2;
+    border: none;
+    background: $field;
+    color: $text;
+    display: none;
+}
+
+#filter:focus {
+    border: none;
+    background: $field;
+    background-tint: transparent;
+}
+
 #footer {
-    dock: bottom;
-    height: 2;
-    background: $background;
+    height: 1;
+    background: $surface;
     color: $muted;
-    border-top: round $border-hi;
     padding: 0;
 }
 """
+
+
+#: Group labels, in the order the catalog lists the rows.
+GROUP_CHAT = "Chat"
+GROUP_AGENTS = "Coding agents"
+GROUP_WEB = "In the browser"
+GROUP_SHARE = "Sharing"
+
+#: Width from which the selected row's detail pane sits beside the list.
+DETAIL_MIN_WIDTH = 100
+DETAIL_WIDTH = 44
+
+
+def display_title(app: LaunchApp) -> str:
+    """The row's name. The group label already says "launch"."""
+    return app.title.removeprefix("Launch ")
+
+
+def group_of(app: LaunchApp) -> str:
+    if app.interface == "web":
+        return GROUP_WEB
+    if app.key == "toki" or (not app.model_binding and app.detach):
+        return GROUP_CHAT
+    return GROUP_AGENTS
+
+
+class FilterInput(Input):
+    """The launcher's "/" filter. Escape clears it and gives the keys back."""
+
+    BINDINGS = [Binding("escape", "clear_filter", "Clear", show=False)]
+
+    # Not focusable until "/" asks for it: a hidden box that took the focus
+    # at startup would swallow every key meant for the launcher.
+    can_focus = False
+
+    def action_clear_filter(self) -> None:
+        self.app.action_clear_filter()  # type: ignore[attr-defined]
 
 
 def _retheme(app: LauncherApp) -> None:
@@ -183,6 +246,7 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
         # there.
         Binding("p", "public_server", "Public"),
         Binding("ctrl+t", "toggle_tap", "Record", priority=True),
+        Binding("slash", "filter", "Filter", priority=True),
     ]
 
     focus_pane: reactive[str] = reactive("launchers")  # launchers | models | settings
@@ -219,6 +283,9 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
         # poll sees the live value agree with the registry, or 8 s as a
         # hard ceiling. See ``_commit_edit`` / ``_poll_statuses``.
         self._restarting: dict[tuple[str, str], float] = {}
+        # The "/" filter: the text, and whether its box has the keyboard.
+        self._filter = ""
+        self._filtering = False
 
     # ── Compose ───────────────────────────────────────────────────────
 
@@ -258,8 +325,11 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
 
     def compose(self) -> ComposeResult:
         self.pane = Static("", id="pane", markup=False)
+        self.detail = Static("", id="detail", markup=False)
+        self.filter_input = FilterInput(placeholder="Filter the list…", id="filter")
         self.footer = Static("", id="footer", markup=False)
-        yield self.pane
+        yield Horizontal(self.pane, self.detail, id="body")
+        yield self.filter_input
         yield self.footer
         self.refresh(recompose=False)
 
@@ -392,8 +462,13 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
             self._refresh += 1
 
     def watch__refresh(self, _: int) -> None:
+        self.detail.display = self._wide() and self.focus_pane == "launchers"
         self.pane.update(self._render())
+        self.detail.update(self._render_detail())
         self.footer.update(self._render_help())
+
+    def _wide(self) -> bool:
+        return self.size.width >= DETAIL_MIN_WIDTH
 
     def on_resize(self) -> None:
         if hasattr(self, "pane"):
@@ -418,7 +493,13 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
         "settings",
         "public_server",
         "toggle_tap",
+        "filter",
     )
+
+    #: Keys that are letters, digits or cursor moves in the filter box.
+    _FILTER_TYPING_ACTIONS = frozenset({
+        "jump", "switch", "back", "toggle_mode", "settings", "quit_app", "filter",
+    })
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
         """The launcher's own keys stay quiet while a modal is up.
@@ -429,12 +510,17 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
         """
         if action in self._APP_KEY_ACTIONS and len(self.screen_stack) > 1:
             return False
+        if self._filtering and action in self._FILTER_TYPING_ACTIONS:
+            return False
         return True
 
     def action_move(self, delta: int) -> None:
         if self.focus_pane == "launchers":
-            # One more row than there are apps: the public server.
-            self.launch_idx = (self.launch_idx + delta) % (len(LAUNCH_APPS) + 1)
+            rows = self._visible_indices()
+            if not rows:
+                return
+            here = rows.index(self.launch_idx) if self.launch_idx in rows else -1
+            self.launch_idx = rows[(here + delta) % len(rows)]
         elif self.focus_pane == "models":
             variants = self._variants()
             if not variants:
@@ -450,8 +536,10 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
     def action_jump(self, index: int) -> None:
         """1-9: jump straight to an app (or model)."""
         if self.focus_pane == "launchers":
-            if 0 <= index < len(LAUNCH_APPS):
-                self.launch_idx = index
+            # The numbers belong to the apps; the screens and the public server have none.
+            apps = [r for r in self._visible_indices() if r < len(LAUNCH_APPS)]
+            if 0 <= index < len(apps):
+                self.launch_idx = apps[index]
         else:
             variants = self._variants()
             if variants and 0 <= index < len(variants):
@@ -468,6 +556,66 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
         """←: leave the model picker (or settings) back to the launcher list."""
         if self.focus_pane in ("models", "settings"):
             self.focus_pane = "launchers"
+        self._refresh += 1
+
+    def _visible_indices(self) -> list[int]:
+        """Row IDs in display order, excluding rows hidden by the filter."""
+        needle = self._filter.strip().lower()
+        count = len(LAUNCH_APPS)
+        rows = []
+        for group in (GROUP_CHAT, GROUP_AGENTS, GROUP_WEB):
+            rows.extend(i for i, app in enumerate(LAUNCH_APPS) if group_of(app) == group)
+        rows.append(count)
+        if not needle:
+            return rows
+        return [i for i in rows if all(w in self._haystack(i) for w in needle.split())]
+
+    @staticmethod
+    def _haystack(index: int) -> str:
+        if index == len(LAUNCH_APPS):
+            return f"{GROUP_SHARE} {PUBLIC_ROW_TITLE} {PUBLIC_ROW_DESCRIPTION}".lower()
+        app = LAUNCH_APPS[index]
+        return " ".join(
+            (display_title(app), app.title, app.client, app.description, group_of(app))
+        ).lower()
+
+    def action_filter(self) -> None:
+        """/: narrow the launcher list by typing."""
+        if self.focus_pane != "launchers":
+            return
+        self._filtering = True
+        self.filter_input.can_focus = True
+        self.filter_input.display = True
+        self.filter_input.focus()
+        self._refresh += 1
+
+    def action_clear_filter(self) -> None:
+        self._filter = ""
+        self._filtering = False
+        self.filter_input.value = ""
+        self.filter_input.display = False
+        self.filter_input.can_focus = False
+        self.set_focus(None)
+        self._refresh += 1
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input is not self.filter_input:
+            return
+        self._filter = event.value
+        rows = self._visible_indices()
+        if rows and self.launch_idx not in rows:
+            self.launch_idx = rows[0]
+        self._refresh += 1
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input is not self.filter_input:
+            return
+        # Keep the filter on the list; the keys go back to the launcher.
+        self._filtering = False
+        if not self._filter.strip():
+            self.action_clear_filter()
+            return
+        self.set_focus(None)
         self._refresh += 1
 
     def _set_recorder(self, on: bool) -> None:
@@ -980,6 +1128,9 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
         if self.focus_pane == "settings":
             self.action_edit_setting()
             return
+        if self.focus_pane == "launchers" and not self._visible_indices():
+            self.notify("nothing matches the filter", timeout=3, severity="warning")
+            return
         if self.focus_pane == "launchers" and self.launch_idx == len(LAUNCH_APPS):
             # The public server is listed with the apps, so Enter on it
             # has to do what the row says rather than launch something.
@@ -1048,6 +1199,9 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
         if self.focus_pane in ("settings", "models"):
             self.action_back()
             return
+        if self._filter:
+            self.action_clear_filter()
+            return
         self.exit(None)
 
     # ------------------------------------------------------------------
@@ -1056,26 +1210,41 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
 
     _GUT = "  "  # shared left gutter for every line
 
+    def _header(self, width: int) -> list[Text]:
+        """The brand over the list.
+
+        A compact wordmark where the terminal shows the palette's exact
+        colours; the ASCII poster where it cannot (a 16- or 256-colour
+        terminal would quantise the tone steps the compact form relies on).
+        Short or narrow terminals get the one-line form either way.
+        """
+        small = self.size.width < 72 or self.size.height < 26
+        if small:
+            return [brand.compact(self._GUT)]
+        if brand.truecolor(self.console):
+            tagline = art.TAGLINE if width >= 72 else ""
+            return [brand.compact(self._GUT, tagline), Text("")]
+        wordmark = _render_wordmark()
+        lettering = brand.label(self._GUT)
+        if lettering is not None:
+            wordmark.append(lettering)
+        if art.THEME == "gta6":
+            wordmark.append(_horizon(width))
+        return wordmark
+
     def _render(self) -> Text:
         # The pane fills the screen (padding: 0); reserve a 1-col right
         # buffer so chips don't kiss the screen edge.
-        width = max(1, self.size.width - 1)
+        width = max(1, self.pane.size.width - 1 if self.pane.size.width else self.size.width - 1)
         if self.focus_pane == "models":
             lines = self._render_models(width)
         elif self.focus_pane == "settings":
             lines = self._render_settings(width)
         else:
-            lines = self._render_launchers(width)
-            if self.size.width < 72 or self.size.height < 26:
-                wordmark = [Text(self._GUT + "TOKI RECUR", style=f"bold {art.YELLOW}")]
-            else:
-                wordmark = _render_wordmark()
-                lettering = brand.label(self._GUT)
-                if lettering is not None:
-                    wordmark.append(lettering)
-                if art.THEME == "gta6":
-                    wordmark.append(_horizon(width))
-            lines = wordmark + [self._render_status(width)] + lines
+            header = self._header(width)
+            tight = len(header) == 1
+            lines = header + [self._render_status(width)] + ([] if tight else [Text("")])
+            lines += self._render_launchers(width, reserve=len(lines))
         # Compose a single Text from the per-line Text parts using
         # append_text, which avoids the previous `body.append(str(ln))`
         # round-trip (serialize → re-parse) that caused input lag.
@@ -1093,110 +1262,209 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
         return body
 
     def _render_status(self, width: int) -> Text:
-        """One-line stack summary above the launcher list."""
+        """One line of stack state above the launcher list."""
+        pal = art.palette()
         line = Text(self._GUT, end="")
         if self._error:
             # The error was being computed and shown to nobody: a person
             # with an empty registry got a launcher with no models and no
             # explanation of why.
-            line.append(self._error, style=f"bold {art.RED}")
+            line.append(self._error, style=f"bold {pal['RED']}")
             return line
         if self.pinned:
             marker = brand.STAR if art.THEME == "gta6" else "●"
-            line.append(f"{marker} {self.pinned}", style=f"bold {art.YELLOW}")
+            line.append(f"{marker} {self.pinned}", style=f"bold {pal['TEXT']}")
             st = self._statuses.get(self.pinned, {})
             llama = st.get("llama")
             daemon = st.get("daemon")
-            if llama is not None:
-                line.append("  Model ", style="dim")
-                line.append("ready" if llama else "offline", style=art.GREEN if llama else art.RED)
-            if daemon is not None:
-                line.append("  Daemon ", style="dim")
+            for label, up in (("Model", llama), ("Daemon", daemon)):
+                if up is None:
+                    continue
+                line.append(f"  {label} ", style=pal["MUTED"])
                 line.append(
-                    "ready" if daemon else "offline", style=art.GREEN if daemon else art.RED,
+                    "ready" if up else "offline", style=pal["GREEN"] if up else pal["MUTED"],
                 )
             if llama is None and daemon is None:
-                line.append("  checking stack…", style="dim")
+                line.append("  checking stack…", style=pal["MUTED"])
         else:
-            line.append("no model pinned", style="dim")
+            line.append("no model pinned", style=pal["MUTED"])
         from .. import tap
 
         if tap.is_enabled():
             line.append("    ", style="dim")
-            line.append("● rec", style=f"bold {art.RED}")
+            line.append("● rec", style=f"bold {pal['RED']}")
         return line
 
-    def _render_launchers(self, width: int) -> list[Text]:
-        selected = min(self.launch_idx + 1, len(LAUNCH_APPS))
-        position = "Public server" if self.launch_idx == len(LAUNCH_APPS) else (
-            f"{selected:02d}/{len(LAUNCH_APPS):02d}"
-        )
-        out = [Text(f"{self._GUT}Launch a client  {position}", style=art.MUTED)]
-        reserve = 12 if self.size.width < 72 or self.size.height < 26 else 20
-        visible = min(len(LAUNCH_APPS), max(1, self.size.height - reserve))
-        start = max(0, min(self.launch_idx - visible // 2, len(LAUNCH_APPS) - visible))
-        end = start + visible
-        if start:
-            out.append(Text(f"{self._GUT}↑ more", style="dim"))
-        for i in range(start, end):
-            app = LAUNCH_APPS[i]
+    def _row_facts(self, app: LaunchApp) -> tuple[str, str | None]:
+        """How the client reaches the model, and why it cannot start (if so)."""
+        reason, provider_model = self._client_status.get(app.client, (None, None))
+        mode_tag = ""
+        if app.protocol == "anthropic":
+            mode_tag = " · Anthropic API"
+        elif app.model_binding:
+            mode = self._client_modes.get(app.client, "managed")
+            mode_tag = (
+                " · daemon" if app.client in DAEMON_ONLY_CLIENTS
+                else f" · {mode}"
+            )
+        return mode_tag, reason
+
+    def _render_launchers(self, width: int, reserve: int | None = None) -> list[Text]:
+        """The launcher rows, grouped under quiet labels and windowed to fit."""
+        pal = art.palette()
+        wide = self._wide()
+        rows = self._visible_indices()
+        if reserve is None:
+            reserve = 3
+        entries: list[tuple[int | None, Text]] = []
+        group: str | None = None
+        share: list[Text] = []
+        app_number = 0
+        for i in rows:
+            number = 99  # no number: only the apps are reached by 1-9
+            if i < len(LAUNCH_APPS):
+                app_number += 1
+                number = app_number
+            public = i == len(LAUNCH_APPS)
+            label = GROUP_SHARE if public else group_of(LAUNCH_APPS[i])
             active = i == self.launch_idx
+            # The public server is the one row people have to be able to
+            # find, so it sits under the window rather than inside it: it
+            # stays on screen however far the list is scrolled.
+            row = self._launcher_row(i, active, number, width)
+            detail = self._inline_detail(i) if active and not wide else []
+            if public:
+                share = [Text(""), Text(self._GUT + label, style=pal["MUTED"]), row, *detail]
+                continue
+            if label != group:
+                if group is not None:
+                    entries.append((None, Text("")))
+                entries.append((None, Text(self._GUT + label, style=pal["MUTED"])))
+                group = label
+            entries.append((i, row))
+            entries.extend((None, ln) for ln in detail)
+        if not rows:
+            entries.append((None, Text(
+                f"{self._GUT}Nothing matches “{self._filter.strip()}”. Esc clears the filter.",
+                style=pal["MUTED"],
+            )))
+
+        avail = max(3, self.size.height - 1 - (1 if self.filter_input.display else 0) - reserve)
+        avail -= len(share)
+        if self.size.height <= 0:
+            avail = 10_000
+        highlight = next((k for k, (idx, _) in enumerate(entries) if idx == self.launch_idx), 0)
+        if len(entries) <= avail:
+            return [ln for _, ln in entries] + share
+        visible = max(3, avail - 2)  # leave room for the two "more" markers
+        # Keep the beginning in view until the cursor actually leaves it.
+        start = max(0, min(highlight - visible + 1, len(entries) - visible))
+        end = min(len(entries), start + visible)
+        out: list[Text] = []
+        if start:
+            out.append(Text(f"{self._GUT}↑ more", style=pal["MUTED"]))
+        out.extend(ln for _, ln in entries[start:end])
+        if end < len(entries):
+            out.append(Text(f"{self._GUT}↓ more", style=pal["MUTED"]))
+        return out + share
+
+    def _launcher_row(self, i: int, active: bool, number: int, width: int) -> Text:
+        pal = art.palette()
+        row = Text(self._GUT, end="")
+        if i == len(LAUNCH_APPS):
+            row.append("▌ " if active else "  ", style=f"bold {pal['YELLOW']}")
+            row.append(PUBLIC_ROW_TITLE, style=f"bold {pal['TEXT']}" if active else pal["TEXT"])
+        else:
+            app = LAUNCH_APPS[i]
             reason, provider_model = self._client_status.get(app.client, (None, None))
+            row.append("▌ " if active else "  ", style=f"bold {pal['YELLOW']}")
+            title_style = pal["MUTED"] if reason else pal["TEXT"]
+            row.append(display_title(app), style=f"bold {title_style}" if active else title_style)
             chip = f"({self.pinned})" if active and app.model_binding and self.pinned else ""
             if not chip and app.protocol == "anthropic":
                 chip = f"({provider_model})" if provider_model else "(Anthropic API)"
-            mode_tag = ""
+            if chip:
+                row.append("  " + chip, style=pal["MUTED"])
+            if reason:
+                # The full reason is in the detail pane (or under the row when
+                # there is none); twenty rows of it would be a wall of text.
+                short = "not installed" if reason.endswith("not installed") else "unavailable"
+                row.append(f"  · {short}", style=pal["MUTED"])
+        if number <= 9:
+            # The number sits near the names, not at the far edge of a wide
+            # terminal where the eye cannot follow it back.
+            gap = min(width, 46) - row.cell_len - 1
+            if gap >= 2:
+                row.append(" " * gap + str(number), style=pal["MUTED"])
+        return row
+
+    def _inline_detail(self, i: int) -> list[Text]:
+        """Under the selected row, when there is no room for a detail pane."""
+        pal = art.palette()
+        if i == len(LAUNCH_APPS):
+            return [Text(self._GUT + "  " + PUBLIC_ROW_DESCRIPTION, style=pal["MUTED"])]
+        app = LAUNCH_APPS[i]
+        mode_tag, reason = self._row_facts(app)
+        detail = app.description + mode_tag
+        if reason:
+            detail += f" · {reason}"
+        return [Text(self._GUT + "  " + detail, style=pal["MUTED"])]
+
+    def _render_detail(self) -> Text:
+        """The detail pane: what the selected row does, and whether it can."""
+        pal = art.palette()
+        out = Text()
+        if self.focus_pane != "launchers":
+            return out
+        if self.launch_idx not in self._visible_indices():
+            return out
+        if self.launch_idx == len(LAUNCH_APPS):
+            out.append(PUBLIC_ROW_TITLE + "\n", style=f"bold {pal['TEXT']}")
+            out.append(PUBLIC_ROW_DESCRIPTION + ".\n\n", style=pal["TEXT"])
+            self._fact(out, "Needs", "A pinned model" if not self.pinned else self.pinned)
+            self._fact(out, "Starts", "Nothing until you press Enter on the next screen")
+            self._fact(out, "Network", "An outbound tunnel to Cloudflare")
+            return out
+        app = LAUNCH_APPS[self.launch_idx]
+        mode_tag, reason = self._row_facts(app)
+        out.append(display_title(app) + "\n", style=f"bold {pal['TEXT']}")
+        out.append(app.description + "\n\n", style=pal["TEXT"])
+        if app.interface == "web":
+            self._fact(out, "Opens in", "Your browser")
+        elif app.detach:
+            self._fact(out, "Opens in", "Its own window")
+        else:
+            self._fact(out, "Opens in", "This terminal")
+        if app.model_binding:
+            self._fact(out, "Model", self.pinned or "None pinned yet")
             if app.protocol == "anthropic":
-                mode_tag = " · Anthropic API"
-            elif app.model_binding:
-                mode = self._client_modes.get(app.client, "managed")
-                mode_tag = (
-                    " · daemon" if app.client in DAEMON_ONLY_CLIENTS
-                    else f" · {mode}"
-                )
-            if active:
-                row = Text(self._GUT, end="")
-                row.append("▌ ", style=f"bold {art.YELLOW}")
-                row.append(app.title, style=f"bold {art.YELLOW}")
-                if chip:
-                    row.append("  ", style="dim")
-                    row.append(chip, style=f"bold {art.AMBER}")
-                out.append(row)
-                detail = app.description + mode_tag
-                if reason:
-                    detail += f" · {reason}"
-                out.append(Text(self._GUT + detail, style="dim"))
+                self._fact(out, "Route", "Local Anthropic adapter")
+            elif app.client in DAEMON_ONLY_CLIENTS:
+                self._fact(out, "Route", "Through the daemon (this client has no other)")
             else:
-                row = Text(self._GUT, end="")
-                row.append(app.title, style=art.MUTED)
-                if chip:
-                    row.append("  ", style="dim")
-                    row.append(chip, style=f"dim {art.AMBER}")
-                if reason:
-                    row.append(f"  · {reason}", style=art.RED)
-                out.append(row)
-        if end < len(LAUNCH_APPS):
-            out.append(Text(f"{self._GUT}↓ more", style="dim"))
-        out.append(Text(self._GUT, style="dim"))
-        out.extend(self._render_public_row())
+                mode = self._client_modes.get(app.client, "managed")
+                self._fact(out, "Route", (
+                    "Through the daemon (managed)" if mode == "managed"
+                    else "Straight to llama-server (raw)"
+                ))
+        elif app.interface != "web":
+            self._fact(out, "Model", "Uses its own provider settings")
+        if app.command:
+            self._fact(out, "Runs", " ".join((app.command, *app.args)))
+        out.append("\n")
+        if app.client not in self._client_status and app.interface != "web":
+            out.append("Checking availability…", style=pal["MUTED"])
+        elif reason:
+            out.append(f"Not available: {reason}.", style=pal["AMBER"])
+        else:
+            out.append("Ready. Enter to launch.", style=pal["GREEN"])
         return out
 
-    def _render_public_row(self) -> list[Text]:
-        """The public server, listed under the apps and always on screen.
-
-        A key hint in the footer is a thing people read once. This is the
-        thing they have to be able to find: it is a row in the list, at
-        the end of it, and it stays there however far the list is
-        scrolled.
-        """
-        active = self.launch_idx == len(LAUNCH_APPS)
-        row = Text(self._GUT, end="")
-        if active:
-            row.append("▌ ", style=f"bold {art.YELLOW}")
-            row.append(PUBLIC_ROW_TITLE, style=f"bold {art.YELLOW}")
-            return [row, Text(self._GUT + PUBLIC_ROW_DESCRIPTION, style="dim")]
-        row.append(PUBLIC_ROW_TITLE, style=art.MUTED)
-        return [row]
+    @staticmethod
+    def _fact(out: Text, label: str, value: str) -> None:
+        pal = art.palette()
+        out.append(f"{label:<9}", style=pal["MUTED"])
+        out.append(value + "\n", style=pal["TEXT"])
 
     def _variants(self) -> list[Any]:
         """The models a person can pick: each model, then its variants."""
@@ -1456,19 +1724,30 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
         return out
 
     def _render_help(self) -> Text:
+        pal = art.palette()
         if self._launching:
-            return Text(self._GUT + "⟳ starting/selecting model …", style=art.YELLOW)
-        if self.focus_pane == "models":
-            hint = "↑/↓ Choose  Enter pin  Esc back"
+            return Text(self._GUT + "⟳ starting/selecting model …", style=pal["TEXT"])
+        if self._filtering:
+            pairs = [("Type", "to filter"), ("↑/↓", "Move"), ("Enter", "keep"), ("Esc", "clear")]
+        elif self.focus_pane == "models":
+            pairs = [("↑/↓", "Choose"), ("Enter", "pin"), ("Esc", "back")]
         elif self.focus_pane == "settings":
-            hint = "↑/↓ Field  Enter edit  Esc back"
+            pairs = [("↑/↓", "Field"), ("Enter", "edit"), ("Esc", "back")]
         elif self.size.width < 76:
-            hint = "↑/↓ Move  Enter launch  Tab model  S settings"
+            pairs = [("↑/↓", "Move"), ("Enter", "launch"), ("/", "filter"), ("Tab", "model")]
         else:
-            hint = "↑/↓ Move  Enter launch  Tab model  S settings  M mode  P public"
-            if self.size.width >= 90:
-                hint += "  1–9 jump  Esc quit"
-        line = Text(self._GUT + hint, style="dim")
+            pairs = [
+                ("↑/↓", "Move"), ("Enter", "launch"), ("/", "filter"), ("Tab", "model"),
+                ("S", "settings"), ("M", "mode"), ("P", "public"),
+            ]
+            if self.size.width >= 100:
+                pairs += [("1–9", "jump"), ("Esc", "quit")]
+        line = Text(self._GUT)
+        for i, (key, label) in enumerate(pairs):
+            if i:
+                line.append("  ")
+            line.append(key, style=pal["TEXT"])
+            line.append(" " + label, style=pal["MUTED"])
         line.truncate(max(1, self.size.width - 1), overflow="ellipsis")
         return line
 

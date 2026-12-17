@@ -16,6 +16,9 @@ from tokirecur.tui.history import load
 @pytest.fixture(autouse=True)
 def isolate_history(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setenv("TOKIRECUR_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setenv("TOKIRECUR_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.delenv("TOKIRECUR_DATA_HOME", raising=False)
 
 
 def _mock_client():
@@ -66,12 +69,19 @@ class TestTokiApp:
                 await pilot.press("f2")
                 assert app.info.display
                 await pilot.resize_terminal(120, 34)
+                await pilot.pause()
+                # Asked for, so it stays; the sessions list is closed by default below 140.
+                assert app.info.display
+                assert not app.sidebar.display
                 await pilot.press("f2")
-                assert app.sidebar.display
                 assert not app.info.display
                 await pilot.resize_terminal(64, 24)
                 await pilot.pause()
-                assert app.info.display
+                assert not app.info.display
+                await pilot.resize_terminal(150, 34)
+                await pilot.pause()
+                # Both were closed by hand, and a person's own choice outlasts a resize.
+                assert not app.sidebar.display and not app.info.display
 
     @pytest.mark.asyncio
     async def test_escape_closes_active_stream_and_keeps_partial_out_of_history(self):
@@ -98,7 +108,8 @@ class TestTokiApp:
                 await pilot.press("escape")
                 await asyncio.wait_for(closed.wait(), 1)
                 transcript = "\n".join(str(line) for line in app.chat.lines)
-                assert "stopped visible partial" in transcript
+                assert "visible partial" in transcript
+                assert "· stopped" in transcript
                 assert not app.input.disabled
                 assert [row["role"] for row in load()] == ["user"]
                 client.chat_stream = quick_stream
@@ -237,10 +248,20 @@ class TestTokiApp:
                 pilot.app.query_one("Input").value = "/clear"
                 await pilot.press("enter")
                 await pilot.pause()
-                # ChatLog should be empty (or only the "cleared" system line).
-                pilot.app.query_one("ChatLog")
-                # After clear, only the system message remains.
-                # RichLog.lines is the internal store.
+                assert not load()
+                assert not app._history
+                assert "chat cleared" in "\n".join(str(line) for line in app.chat.lines)
+
+    @pytest.mark.asyncio
+    async def test_slash_command_new_session(self):
+        with patch("tokirecur.tui.app.DaemonClient", return_value=_mock_client()):
+            app = TokiApp()
+            async with app.run_test() as pilot:
+                original = app.session_id
+                app.input.value = "/session-new"
+                await pilot.press("enter")
+                await pilot.pause()
+                assert app.session_id != original
 
     @pytest.mark.asyncio
     async def test_action_new_session(self):
@@ -504,7 +525,7 @@ class TestTokiInfoAndScroll:
         client = _mock_client()
         with patch("tokirecur.tui.app.DaemonClient", return_value=client):
             app = TokiApp()
-            async with app.run_test(size=(120, 34)) as pilot:
+            async with app.run_test(size=(150, 34)) as pilot:
                 info = pilot.app.query_one("InfoPanel")
                 assert info.display is True
                 await pilot.press("ctrl+m")
@@ -623,7 +644,7 @@ class TestChatLogStreamingLive:
 
         log.append_assistant_reasoning("think ")
         rendered = _line_text(log.lines[-1])
-        assert "think think " in rendered, (
+        assert "Thinking · think " in rendered, (
             f"reasoning not visible mid-stream: {rendered!r}"
         )
 
@@ -635,12 +656,14 @@ class TestChatLogStreamingLive:
         )
         final = "\n".join(_line_text(ln) for ln in log.lines)
         assert "answer" in final
-        assert "think › think" in final
+        # The reasoning folds to one line once the reply is done.
+        assert "▸ Reasoning · 1 word" in final
+        assert "think" not in final
 
 
 class TestChatLogReasoning:
     """Thinking-mode deltas render dim alongside the live answer, then
-    end up on their own indented dim line at end_assistant time."""
+    fold to one line at end_assistant time (Ctrl+O expands them)."""
 
     @pytest.mark.asyncio
     async def test_reasoning_and_content_both_rendered(self):
@@ -658,13 +681,15 @@ class TestChatLogReasoning:
             prompt_tokens=4,
         )
 
-        # The streaming line is replaced by a final block: a dim
-        # indented "think ›" line followed by the answer line.
+        # The streaming line is replaced by a final block: a folded
+        # reasoning line followed by the answer.
         rendered = "\n".join(_line_text(ln) for ln in log.lines)
-        assert "think › thinking… more" in rendered
+        assert "▸ Reasoning · 2 words" in rendered
         assert "Hello world" in rendered
-        # And the content line should appear AFTER the think line.
-        think_idx = rendered.find("think ›")
+        # The full reasoning is kept, and shows when expanded.
+        assert log.lines[0].full == "thinking… more"
+        # And the content line should appear AFTER the reasoning line.
+        think_idx = rendered.find("Reasoning")
         answer_idx = rendered.find("Hello world")
         assert 0 <= think_idx < answer_idx
 
@@ -710,8 +735,8 @@ class TestChatLogReasoning:
         for r in renderables:
             console.print(r)
         rendered = console.export_text()
-        assert "think › thinking…" in rendered, (
-            f"think summary missing from final surface render: {rendered!r}"
+        assert "▸ Reasoning · 1 word" in rendered, (
+            f"reasoning fold missing from final surface render: {rendered!r}"
         )
         assert "the answer" in rendered, (
             f"answer missing from final surface render: {rendered!r}"
@@ -736,9 +761,9 @@ class TestSidebarSlotSessionLabel:
     """
 
     def _render(self, session_to_slot, slots):
-        from tokirecur.tui.widgets import Sidebar
+        from tokirecur.tui.widgets import SidebarInfo
 
-        panel = Sidebar()
+        panel = SidebarInfo()
         panel.session_to_slot = session_to_slot
         panel.slots = slots
         rendered = panel.render()

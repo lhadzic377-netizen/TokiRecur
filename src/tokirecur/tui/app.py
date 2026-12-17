@@ -14,17 +14,23 @@ from __future__ import annotations
 import asyncio
 import uuid
 from contextlib import aclosing
+from functools import partial
 
 from textual import events
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Container, Horizontal, Vertical
+from textual.command import DiscoveryHit, Hit, Hits, Provider
+from textual.containers import Horizontal, Vertical
 from textual.reactive import reactive
-from textual.widgets import Input
+from textual.widgets import Input, Static
 from textual.worker import Worker
 
 from . import _cleanup as _tui_cleanup
-from . import art, history
+from . import (
+    art,
+    commands,
+    history,
+)
 from .client import DaemonClient
 from .widgets import (
     ChatLog,
@@ -34,8 +40,42 @@ from .widgets import (
 )
 
 
+class TokiCommands(Provider):
+    """The Ctrl+K command palette: the same list `/help` prints."""
+
+    @staticmethod
+    def _help(command: commands.Command) -> str:
+        return command.description + (f"  [{command.shortcut}]" if command.shortcut else "")
+
+    async def discover(self) -> Hits:
+        for command in commands.COMMANDS:
+            yield DiscoveryHit(
+                command.signature,
+                partial(self.app.run_toki_command, command.key),  # type: ignore[attr-defined]
+                help=self._help(command),
+            )
+
+    async def search(self, query: str) -> Hits:
+        matcher = self.matcher(query)
+        for command in commands.COMMANDS:
+            score = max(
+                [matcher.match(name.lstrip("/")) for name in command.names]
+                + [matcher.match(command.description) * 0.8]
+            )
+            if score > 0:
+                yield Hit(
+                    score,
+                    matcher.highlight(command.signature),
+                    partial(self.app.run_toki_command, command.key),  # type: ignore[attr-defined]
+                    help=self._help(command),
+                )
+
+
 class TokiApp(art.ThemedApp, App):
     """Production TUI chat client for Toki Recur."""
+
+    COMMANDS = {TokiCommands}
+    COMMAND_PALETTE_BINDING = "ctrl+k"
 
     # The stylesheet is generated from the active theme, so a theme
     # reaches the widgets that are styled in CSS as well as the ones
@@ -52,6 +92,8 @@ class TokiApp(art.ThemedApp, App):
         Binding("ctrl+3", "mode_compare", "Compare", priority=True),
         Binding("ctrl+p", "run_precision", "Precision check", priority=True),
         Binding("f2,ctrl+m", "toggle_info_panel", "Metrics", priority=True),
+        Binding("ctrl+b", "toggle_sidebar", "Sidebar", priority=True),
+        Binding("ctrl+o", "toggle_reasoning", "Reasoning", priority=True),
         Binding("ctrl+t", "cycle_max_tokens", "Cycle max tokens", priority=True),
         Binding("escape", "stop_turn", "Stop response", priority=True),
         Binding("pageup", "chat_scroll_up", "Scroll chat up", priority=True, show=False),
@@ -74,8 +116,10 @@ class TokiApp(art.ThemedApp, App):
         daemon_url: str = "http://127.0.0.1:8787",
         raw_url: str = "http://127.0.0.1:8088",
         auth_token: str | None = None,
+        model: str | None = None,
     ):
         super().__init__()
+        self._model = model
         self.client = DaemonClient(
             daemon_url=daemon_url,
             raw_url=raw_url,
@@ -95,8 +139,9 @@ class TokiApp(art.ThemedApp, App):
         self._max_tokens_value = self._env_max_tokens()
         self._max_tokens_presets = [512, 1024, 2048, 4096]
         self._turn: Worker | None = None
-        self._wide_metrics = True
-        self._compact_metrics = False
+        # None follows the width; a person's own toggle overrides it.
+        self._sidebar_pref: bool | None = None
+        self._info_pref: bool | None = None
 
     # ── Compose ───────────────────────────────────────────────────────
 
@@ -106,20 +151,33 @@ class TokiApp(art.ThemedApp, App):
         self.info = InfoPanel(id="info")
         self.status_bar = StatusBar(id="status-bar")
         self.input = Input(
-            placeholder="Message the local model…  /help",
+            placeholder=self._IDLE_PLACEHOLDER,
             id="input",
         )
+        # Plain tone steps, no docks: the sidebar, the conversation and the
+        # metrics panel sit side by side in one row, so a toggled panel
+        # leaves no gap, and the footer is the last row of the screen.
         yield Horizontal(
             self.sidebar,
-            Container(self.chat, id="chat-container"),
+            Vertical(
+                self.chat,
+                Horizontal(Static("›", id="prompt-mark"), self.input, id="composer"),
+                id="chat-column",
+            ),
             self.info,
             id="main-area",
         )
-        # One bottom panel for the bar and the prompt. Textual docks every
-        # bottom-docked widget to the same edge, so the two of them docked
-        # separately drew on top of each other: the bar hid the prompt, and
-        # whichever was later in the tree won.
-        yield Vertical(self.status_bar, self.input, id="bottom-panel")
+        yield self.status_bar
+
+    _IDLE_PLACEHOLDER = "Message the local model…  (/help, Ctrl+K)"
+    _SHORT_PLACEHOLDER = "Message the model…"
+
+    def _idle_placeholder(self) -> str:
+        """The full hint where it fits; a short one in a narrow column, where it would be cut."""
+        width = self.input.size.width
+        if width and width < len(self._IDLE_PLACEHOLDER) + 1:
+            return self._SHORT_PLACEHOLDER
+        return self._IDLE_PLACEHOLDER
 
     # ── Lifecycle ─────────────────────────────────────────────────────
 
@@ -129,6 +187,7 @@ class TokiApp(art.ThemedApp, App):
         art.retheme(self, art.stylesheet())
         self.session_id = self._session_id
         self.status_bar.session_id = self._session_id
+        self.sidebar.session_id = self._session_id
         self.status_bar.mode = self.mode
         self.status_bar.llama_status = self.llama_status
         self.status_bar.daemon_status = self.daemon_status
@@ -137,38 +196,10 @@ class TokiApp(art.ThemedApp, App):
         self.status_bar.ctx_pct = 0
         self.sidebar.auth_status = self.auth_status
         self.info.set_ctx(0)
+        self.status_bar.model = self._resolve_model()
 
         # Brand header first, then history below it.
-        self.chat.write_header()
-
-        # Load history (last N messages).
-        try:
-            loaded = history.load(limit=100)
-        except OSError:
-            loaded = []
-            self.notify("Could not open chat history.", severity="warning")
-        for m in loaded:
-            self._history.append(m)
-            role = m.get("role", "")
-            content = m.get("content", "")
-            when = m.get("ts")
-            if role == "user":
-                self.chat.write_user(content, ts=when)
-            elif role == "assistant":
-                # Re-render as a finished assistant line.
-                self._message_counter += 1
-                self.chat._current_assistant_text = content
-                self.chat.end_assistant(
-                    mode=m.get("mode", "cached") or "cached",
-                    hit=m.get("meta", {}).get("hit", False),
-                    ttft_ms=m.get("meta", {}).get("ttft_ms", 0),
-                    total_ms=m.get("meta", {}).get("total_ms", 0),
-                    tokens_generated=m.get("meta", {}).get("tokens", 0),
-                    skipped_tokens=m.get("meta", {}).get("skipped", 0),
-                    ts=when,
-                )
-        if loaded:
-            self.chat.write_system(f"loaded {len(loaded)} messages from history", style="dim")
+        self._load_history()
 
         self._update_layout(self.size.width)
         self.input.focus()
@@ -177,22 +208,88 @@ class TokiApp(art.ThemedApp, App):
         self.set_interval(2.0, self._refresh_live_background)
         self.set_interval(3.0, self._probe_background)
 
+    def _load_history(self) -> None:
+        """Draw the saved transcript into the chat log."""
+        self.chat.clear()
+        self.chat.write_header()
+        self._history = []
+        self._message_counter = 0
+        try:
+            loaded = history.load(limit=100)
+        except OSError:
+            loaded = []
+            self.notify("Could not open chat history.", severity="warning")
+        for m in loaded:
+            self._history.append({"role": m.get("role", ""), "content": m.get("content", "")})
+            role = m.get("role", "")
+            content = m.get("content", "")
+            when = m.get("ts")
+            meta = m.get("meta") or {}
+            if role == "user":
+                self.chat.write_user(content, ts=when)
+            elif role == "assistant":
+                self._message_counter += 1
+                self.chat._current_assistant_text = content
+                self.chat.end_assistant(
+                    mode=m.get("mode", "cached") or "cached",
+                    hit=meta.get("hit", False),
+                    ttft_ms=meta.get("ttft_ms", 0),
+                    total_ms=meta.get("total_ms", 0),
+                    tokens_generated=meta.get("tokens", 0),
+                    skipped_tokens=meta.get("skipped", 0),
+                    ts=when,
+                )
+        if loaded:
+            self.chat.write_system(f"loaded {len(loaded)} messages from history", style="dim")
+        else:
+            self.chat.write_empty_state()
+
     # ── Actions ───────────────────────────────────────────────────────
+
+    _CHAT_ACTIONS = frozenset({
+        "reprobe", "clear_chat", "new_session", "mode_raw",
+        "mode_cached", "mode_compare", "run_precision", "toggle_info_panel",
+        "toggle_sidebar", "toggle_reasoning", "cycle_max_tokens", "stop_turn",
+        "chat_scroll_up", "chat_scroll_down", "chat_scroll_top", "chat_scroll_bottom",
+    })
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if action in self._CHAT_ACTIONS and len(self.screen_stack) > 1:
+            return False
+        return super().check_action(action, parameters)
 
     def on_resize(self, event: events.Resize) -> None:
         self._update_layout(event.size.width)
 
+    #: Below this width the side panels stay closed until asked for.
+    PANELS_OPEN_FROM = 140
+    #: Below this width only one side panel fits beside the conversation.
+    ONE_PANEL_BELOW = 100
+
+    def _panel_open(self, pref: bool | None, width: int | None = None) -> bool:
+        width = self.size.width if width is None else width
+        return pref if pref is not None else width >= self.PANELS_OPEN_FROM
+
     def _update_layout(self, width: int) -> None:
-        compact = width < 100
-        self.screen.set_class(compact, "compact-chat")
-        self.info.display = self._compact_metrics if compact else self._wide_metrics
+        self.screen.set_class(width < self.ONE_PANEL_BELOW, "compact-chat")
+        sidebar = self._panel_open(self._sidebar_pref, width)
+        info = self._panel_open(self._info_pref, width)
+        if width < self.ONE_PANEL_BELOW and sidebar and info:
+            info = False
+        self.info.display = info
+        self.sidebar.display = sidebar
+        self.call_after_refresh(self._refit_placeholder)
+
+    def _refit_placeholder(self) -> None:
+        if not self.busy:
+            self.input.placeholder = self._idle_placeholder()
 
     async def action_reprobe(self) -> None:
         await self._probe_all()
         self.chat.write_system("backend health re-probed", style="dim")
 
     async def action_clear_chat(self) -> None:
-        if self._turn and not self._turn.is_finished:
+        if self.busy:
             self.notify("Stop the current response before clearing the conversation.")
             return
         try:
@@ -205,12 +302,13 @@ class TokiApp(art.ThemedApp, App):
         self.chat.write_system("chat cleared", style="dim")
 
     async def action_new_session(self) -> None:
-        if self._turn and not self._turn.is_finished:
+        if self.busy:
             self.notify("Stop the current response before rotating the session ID.")
             return
         self._session_id = uuid.uuid4().hex
         self.session_id = self._session_id
         self.status_bar.session_id = self._session_id
+        self.sidebar.session_id = self._session_id
         self.chat.write_system(f"new session: {self._session_id[:12]}…", style="cyan")
 
     def action_mode_raw(self) -> None:
@@ -223,11 +321,21 @@ class TokiApp(art.ThemedApp, App):
         self._set_mode("compare")
 
     def action_toggle_info_panel(self) -> None:
-        if self.screen.has_class("compact-chat"):
-            self._compact_metrics = not self._compact_metrics
-        else:
-            self._wide_metrics = not self._wide_metrics
+        opening = not self.info.display
+        self._info_pref = opening
+        if opening and self.size.width < self.ONE_PANEL_BELOW:
+            self._sidebar_pref = False
         self._update_layout(self.size.width)
+
+    def action_toggle_sidebar(self) -> None:
+        opening = not self.sidebar.display
+        self._sidebar_pref = opening
+        if opening and self.size.width < self.ONE_PANEL_BELOW:
+            self._info_pref = False
+        self._update_layout(self.size.width)
+
+    def action_toggle_reasoning(self) -> None:
+        self.chat.set_reasoning_expanded(not self.chat.reasoning_expanded)
 
     async def action_chat_scroll_up(self) -> None:
         self.chat.scroll_page_up(animate=False)
@@ -280,6 +388,8 @@ class TokiApp(art.ThemedApp, App):
             self._turn.cancel()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input is not self.input:
+            return
         if self.busy or (self._turn and not self._turn.is_finished):
             return
         text = event.value.strip()
@@ -301,93 +411,131 @@ class TokiApp(art.ThemedApp, App):
 
     async def _handle_slash(self, text: str) -> None:
         parts = text.split(maxsplit=1)
-        cmd = parts[0].lower()
+        word = parts[0].lower()
         arg = parts[1].strip() if len(parts) > 1 else ""
-        if cmd == "/help":
-            self.chat.write_system(self._help_text(), style="cyan")
-        elif cmd == "/quit" or cmd == "/exit":
-            self.exit()
-        elif cmd == "/clear":
-            await self.action_clear_chat()
-        elif cmd in ("/raw", "/cached", "/compare"):
-            self._set_mode(cmd[1:])
-        elif cmd == "/session":
-            if arg:
-                self._session_id = arg
-                self.session_id = arg
-                self.status_bar.session_id = arg
-                self.chat.write_system(f"session set to {arg}", style="cyan")
-            else:
-                self.chat.write_system(
-                    f"current session: {self._session_id}", style="cyan",
-                )
-        elif cmd == "/session-new" or cmd == "/newsession":
-            await self.action_new_session()
-        elif cmd == "/precision":
-            await self.action_run_precision()
-        elif cmd == "/metrics":
-            m = await self.client.metrics_live()
-            self.info.update_metrics(m)
-            # Say what the numbers are. Every other command answers, and
-            # this one used to clear the input and say nothing: the panel
-            # it refreshed was already refreshing itself, so the person
-            # could not tell a working command from a broken one.
-            state = m.get("daemon", "ok")
-            if state != "ok":
-                self.chat.write_system(
-                    f"metrics unavailable — the daemon is {state} "
-                    f"({self.client.daemon_url})",
-                    style="red",
-                )
-            else:
-                hits = int(m.get("cache_hits", 0))
-                misses = int(m.get("cache_misses", 0))
-                total = hits + misses
-                rate = f"{hits / total * 100:.0f}%" if total else "—"
-                self.chat.write_system(
-                    f"metrics: {int(m.get('requests_total', 0))} requests · "
-                    f"cache {rate} ({hits} hit / {misses} miss) · "
-                    f"{int(m.get('tokens_skipped', 0))} tokens skipped · "
-                    f"{int(m.get('active_slots', 0))} active slots",
-                    style="cyan",
-                )
-        elif cmd == "/slots":
-            state = await self.client.cache_state()
-            self.sidebar.slots = state.get("slots", [])
-            self.sidebar.session_to_slot = state.get("sessions", {})
-            self.chat.write_system(f"slots: {len(state.get('slots', []))}", style="cyan")
-        elif cmd == "/reset":
-            ok = await self.client.reset_cache()
+        command = commands.find(word)
+        if command is None:
             self.chat.write_system(
-                "cache reset ok" if ok else "cache reset failed",
-                style="green" if ok else "red",
+                f"unknown command: {word}  (try /help)", style="red",
             )
-        elif cmd == "/mode":
-            if arg in ("raw", "cached", "compare"):
-                self._set_mode(arg)
-            else:
-                self.chat.write_system(f"current mode: {self.mode}", style="cyan")
-        elif cmd == "/reprobe":
-            await self.action_reprobe()
-        elif cmd == "/max_tokens" or cmd == "/maxtokens":
-            self._set_max_tokens(arg)
-        elif cmd == "/help" or cmd == "/?":
-            self.chat.write_system(self._help_text(), style="cyan")
+            return
+        await self.run_toki_command(command.key, arg)
+
+    async def run_toki_command(self, key: str, arg: str = "") -> None:
+        """Run a command from the registry, from a slash line or the palette."""
+        await getattr(self, f"cmd_{key}")(arg)
+
+    # One handler per registry entry (see commands.py); a test holds the
+    # two lists to each other.
+
+    async def cmd_help(self, arg: str) -> None:
+        self.chat.write_system(self._help_text(), style="cyan")
+
+    async def cmd_quit(self, arg: str) -> None:
+        self.exit()
+
+    async def cmd_clear(self, arg: str) -> None:
+        await self.action_clear_chat()
+
+    async def cmd_raw(self, arg: str) -> None:
+        self._set_mode("raw")
+
+    async def cmd_cached(self, arg: str) -> None:
+        self._set_mode("cached")
+
+    async def cmd_compare(self, arg: str) -> None:
+        self._set_mode("compare")
+
+    async def cmd_mode(self, arg: str) -> None:
+        if arg in ("raw", "cached", "compare"):
+            self._set_mode(arg)
+        else:
+            self.chat.write_system(f"current mode: {self.mode}", style="cyan")
+
+    async def cmd_session(self, arg: str) -> None:
+        if arg:
+            self._session_id = arg
+            self.session_id = arg
+            self.status_bar.session_id = arg
+            self.sidebar.session_id = arg
+            self.chat.write_system(f"session set to {arg}", style="cyan")
         else:
             self.chat.write_system(
-                f"unknown command: {cmd}  (try /help)", style="red",
+                f"current session: {self._session_id}", style="cyan",
             )
 
-    def _help_text(self) -> str:
-        return (
-            "Commands: /help /quit /clear /mode [raw|cached|compare] "
-            "/session [id] /session-new /precision /metrics /slots /reset /reprobe "
-            "/max_tokens [n]\n"
-            "Keys:    Ctrl+1 raw · Ctrl+2 cached · Ctrl+3 compare · "
-            "Ctrl+L clear · Ctrl+R reprobe · Ctrl+P precision · "
-            "Ctrl+U new session · F2 toggle metrics · "
-            "Ctrl+T cycle max tokens · Esc stop response"
+    async def cmd_session_new(self, arg: str) -> None:
+        await self.action_new_session()
+
+    async def cmd_toggle_sidebar(self, arg: str) -> None:
+        self.action_toggle_sidebar()
+
+    async def cmd_toggle_info(self, arg: str) -> None:
+        self.action_toggle_info_panel()
+
+    async def cmd_toggle_reasoning(self, arg: str) -> None:
+        self.action_toggle_reasoning()
+
+    async def cmd_precision(self, arg: str) -> None:
+        await self.action_run_precision()
+
+    async def cmd_metrics(self, arg: str) -> None:
+        m = await self.client.metrics_live()
+        self.info.update_metrics(m)
+        # Say what the numbers are. Every other command answers, and
+        # this one used to clear the input and say nothing: the panel
+        # it refreshed was already refreshing itself, so the person
+        # could not tell a working command from a broken one.
+        state = m.get("daemon", "ok")
+        if state != "ok":
+            self.chat.write_system(
+                f"metrics unavailable — the daemon is {state} "
+                f"({self.client.daemon_url})",
+                style="red",
+            )
+        else:
+            hits = int(m.get("cache_hits", 0))
+            misses = int(m.get("cache_misses", 0))
+            total = hits + misses
+            rate = f"{hits / total * 100:.0f}%" if total else "—"
+            self.chat.write_system(
+                f"metrics: {int(m.get('requests_total', 0))} requests · "
+                f"cache {rate} ({hits} hit / {misses} miss) · "
+                f"{int(m.get('tokens_skipped', 0))} tokens skipped · "
+                f"{int(m.get('active_slots', 0))} active slots",
+                style="cyan",
+            )
+
+    async def cmd_slots(self, arg: str) -> None:
+        state = await self.client.cache_state()
+        self.sidebar.slots = state.get("slots", [])
+        self.sidebar.session_to_slot = state.get("sessions", {})
+        self.chat.write_system(f"slots: {len(state.get('slots', []))}", style="cyan")
+
+    async def cmd_reset(self, arg: str) -> None:
+        ok = await self.client.reset_cache()
+        self.chat.write_system(
+            "cache reset ok" if ok else "cache reset failed",
+            style="green" if ok else "red",
         )
+
+    async def cmd_reprobe(self, arg: str) -> None:
+        await self.action_reprobe()
+
+    async def cmd_max_tokens(self, arg: str) -> None:
+        self._set_max_tokens(arg)
+
+    async def cmd_cycle_max_tokens(self, arg: str) -> None:
+        self.action_cycle_max_tokens()
+
+    async def cmd_stop(self, arg: str) -> None:
+        if self._turn and not self._turn.is_finished:
+            self.action_stop_turn()
+        else:
+            self.chat.write_system("nothing is running", style="dim")
+
+    def _help_text(self) -> str:
+        return commands.help_text()
 
     def action_cycle_max_tokens(self) -> None:
         """Ctrl+T: cycle the completion token budget through presets."""
@@ -419,7 +567,7 @@ class TokiApp(art.ThemedApp, App):
         finally:
             self.busy = False
             self.input.disabled = False
-            self.input.placeholder = "Message the local model…  /help"
+            self.input.placeholder = self._idle_placeholder()
             self.input.focus()
 
     async def _run_chat(self, prompt: str, *, mode: str) -> None:
@@ -547,7 +695,7 @@ class TokiApp(art.ThemedApp, App):
         finally:
             self.busy = False
             self.input.disabled = False
-            self.input.placeholder = "Message the local model…  /help"
+            self.input.placeholder = self._idle_placeholder()
             self.input.focus()
 
     async def _run_compare(self, prompt: str) -> None:
@@ -635,9 +783,29 @@ class TokiApp(art.ThemedApp, App):
     def _remember(self, role: str, content: str, **kwargs) -> None:
         self._history.append({"role": role, "content": content})
         try:
-            history.append(role, content, **kwargs)
+            history.append(
+                role,
+                content,
+                mode=kwargs.get("mode"),
+                metadata=kwargs.get("metadata"),
+            )
         except OSError:
             self.notify("Could not save this turn to disk.", severity="warning")
+
+    def _resolve_model(self) -> str:
+        """The model the stack is serving, as the launcher pinned it.
+
+        Read from the active-model marker only; the registry is not
+        touched, because loading it can create the default file.
+        """
+        if self._model is not None:
+            return self._model
+        try:
+            from ..ctl import ACTIVE_MARKER
+
+            return ACTIVE_MARKER.read_text(encoding="utf-8").strip()
+        except Exception:
+            return ""
 
     def _max_tokens(self) -> int:
         return self._max_tokens_value

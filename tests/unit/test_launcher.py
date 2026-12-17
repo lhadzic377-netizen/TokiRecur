@@ -9,7 +9,7 @@ import pytest
 
 from tokirecur import ctl
 from tokirecur.tui import launcher as launcher_mod
-from tokirecur.tui.launcher import LAUNCH_APPS, LauncherApp, _settings_rows
+from tokirecur.tui.launcher import LAUNCH_APPS, LauncherApp, _settings_rows, display_title
 
 pytestmark = pytest.mark.usefixtures("offline_launcher")
 
@@ -67,7 +67,7 @@ async def test_small_launcher_stays_responsive_during_status_poll(monkeypatch):
             assert app.launch_idx == 1
             lines = app._render().plain.splitlines()
             assert lines[0].strip() == "TOKI RECUR"
-            assert any("▌ " + LAUNCH_APPS[1].title in line for line in lines)
+            assert any("▌ " + display_title(LAUNCH_APPS[1]) in line for line in lines)
             assert all(cell_len(line) < 50 for line in lines)
             assert len(lines) <= app.pane.size.height
             assert app.footer.content_size.height == 1
@@ -94,12 +94,13 @@ def test_antigravity_row_says_it_routes_through_the_daemon(tmp_path, monkeypatch
             )
             await pilot.pause()
             lines = [str(line) for line in app._render_launchers(80)]
-        return lines
+            detail = app._render_detail().plain
+        return lines, detail
 
-    lines = asyncio.run(run_app())
-    assert any("Launch Antigravity" in line for line in lines)
-    assert any("· daemon" in line for line in lines)
-    assert not any("· raw" in line for line in lines)
+    lines, detail = asyncio.run(run_app())
+    assert any("▌ Antigravity" in line for line in lines)
+    assert "Through the daemon" in detail
+    assert "llama-server" not in detail
 
 
 def test_antigravity_mode_key_refuses_raw(tmp_path, monkeypatch):
@@ -155,7 +156,10 @@ def test_launcher_warns_when_restart_pending_marker_present(tmp_path, monkeypatc
     assert all(a.interface in ("chat", "tui", "web") for a in LAUNCH_APPS)
 
 
-def test_enter_launches_pinned_model():
+def test_enter_launches_pinned_model(monkeypatch):
+    # The second row is the desktop app. Whether it is installed on the machine
+    # running the test is not what this test is about, so say it is.
+    monkeypatch.setattr("tokirecur.tui.launcher.unavailable_reason", lambda app: None)
     calls = []
 
     def on_launch(interface, client, model):
@@ -229,7 +233,7 @@ def test_launcher_opens_empty_registry():
     assert app.pinned is None
 
 
-def test_renders_big_yellow_wordmark():
+def test_renders_big_yellow_wordmark(monkeypatch):
     """A bold yellow TOKI wordmark in real letterforms (pyfiglet
     standard font) anchors the top of the launcher."""
     async def run_app():
@@ -239,6 +243,9 @@ def test_renders_big_yellow_wordmark():
             rendered = str(app.pane.render())
         return rendered
 
+    # The poster is the form for a terminal that cannot show the compact
+    # wordmark's exact colours.
+    monkeypatch.setattr("tokirecur.tui.brand.truecolor", lambda console=None: False)
     rendered = asyncio.run(run_app())
     # Figlet 'standard' uses slashes and pipes to draw the letterforms.
     # Both the T's underscore top stroke and the O's vertical bars
@@ -247,8 +254,8 @@ def test_renders_big_yellow_wordmark():
     assert "\\" in rendered or "/" in rendered
     # App titles must still appear below the wordmark.
     assert "Chat" in rendered
-    assert "Launch OpenCode" in rendered
-    assert "Launch MiMo Code" in rendered
+    assert "OpenCode" in rendered
+    assert "MiMo Code" in rendered
     # No solid-block approximation.
     assert "█████" not in rendered
 

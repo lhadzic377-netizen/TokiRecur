@@ -77,8 +77,9 @@ async def test_arrowing_to_the_last_row_and_pressing_enter_opens_it():
     app = LauncherApp()
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        for _ in range(len(LAUNCH_APPS)):
-            await pilot.press("down")
+        # The public server is the last row, under the apps and the screens, so
+        # the list wraps to it from the top.
+        await pilot.press("up")
         await pilot.pause()
         assert app.launch_idx == len(LAUNCH_APPS)
         await pilot.press("enter")
