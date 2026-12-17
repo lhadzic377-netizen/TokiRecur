@@ -6,20 +6,62 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-17
+
 ### Added
-- Rotate the public server's URL and API key from the launcher or interactive
-  CLI. Each tunnel has its own key, and a failed rotation keeps the previous
-  tunnel running without changing local daemon credentials.
+- **Rust daemon preview (`rust/`)**: Added a standalone `toki-rust` preview
+  crate (`axum` + `tokio` + `reqwest`) with benchmark and HTTP/CLI parity
+  artifacts (`rust/COMPARISON.md`, `rust/comparison/`). Covers `--version`,
+  loopback startup, `/healthz`, `/health`, `/anthropic/api/hello`,
+  `/v1/models`, `/v1beta/models`, token counting (`/v1/messages/count_tokens`,
+  `/v1/responses/input_tokens` string input), and provider-shaped auth errors.
+- **TUI light theme, command palette, and launcher filtering**:
+  - Added the `light` palette alongside the default dark palette from shared
+    design tokens (`tui/palette.py`, `tui/art.py`) and a compact single-line
+    truecolor header (`tui/brand.py`).
+  - Added the `Ctrl+K` command palette backed by a unified command registry
+    (`tui/commands.py`), folded model reasoning blocks (`Ctrl+O` to expand),
+    quiet raised user turns, and responsive footer clipping.
+  - Added `/` quick filtering, a live detail panel, and grouped display
+    names in the launcher (`tui/launcher.py`).
+- **Public server credential rotation**: Rotate the public server's URL and
+  API key from the launcher or interactive CLI. Each tunnel has its own key,
+  and a failed rotation keeps the previous tunnel running without changing
+  local daemon credentials.
+- **Website pageview analytics**: Added deferred Talvess analytics to
+  `https://tokirecur.com` builds (`scripts/build-site.py`,
+  `scripts/Caddyfile.template`, `site/privacy.html`).
 
 ### Changed
 - Build the ROCm container with upstream llama.cpp `b13077`, without the
   historical KV patch. The binary installer still selects the newest
   compatible build by default.
+- Classified standalone TTS (`breeze-tts`) and draft/adapter (`dflash`,
+  `dspine`, `adapter`) GGUF architectures (`ggufmeta.py`), and exposed
+  architecture/MemT binary compatibility (`supported`) in `toki model list --json`.
+- Updated `scripts/build_sd_cpp.sh` and `ctl._sd_binary()` to install and
+  discover `sd-cli`/`sd-server` across `~/.local/state/tokirecur/{bin,sd}`
+  and local `sd.cpp` build directories.
 
 ### Fixed
-- The daemon's rate limiter now evicts the least recently used client when
-  it reaches its key limit. Before, it evicted the oldest client by first
-  sight, so an active client could lose its spent bucket and get a fresh one.
+- **Companion daemon model identity & effort matching**: Propagate
+  `TOKI_MODEL_NAME` and `TOKI_MODEL_ID` when starting stacks and resolve each
+  daemon's own registry spec (`_daemon_spec`) so concurrent daemons advertise
+  their own `/v1/models` identity and drop unsupported `active-effort`
+  defaults rather than forwarding them.
+- **Slot lifecycle under cancellation & embedding errors**: Cancelled requests
+  during routing and failed `_embed()` calls no longer leak `_busy_slots`
+  in `RecyclingEngine` (`core/recycling.py`).
+- **TUI stream and command safety**: HTTP 200 SSE streams ending before
+  completion or carrying `finish_reason="error"` now fail cleanly instead of
+  recording partial replies (`tui/client.py`), and `/clear` / `/session-new`
+  check `self.busy` rather than `self._turn` (`tui/app.py`).
+- **CLI dispatch and version reporting**: Global flags (`--db`, `--cache-dir`,
+  `--verbose`) before subcommands reach Click instead of falling into the
+  benchmark shortcut, and `toki --version` reads `tokirecur.__version__`
+  directly (`cli/__init__.py`).
+- **Rate limiter LRU eviction**: Evict the least recently used client when
+  reaching the key limit (`daemon/ratelimit.py`).
 
 ## [0.4.0] - 2026-12-08
 
