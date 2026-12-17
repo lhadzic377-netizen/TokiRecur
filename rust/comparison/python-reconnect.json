@@ -1,0 +1,26 @@
+{
+  "logs": "/tmp/toki-e2e-trmzx9kb",
+  "start_ms": 1282.5,
+  "token_ids": [
+    50203,
+    10838,
+    99,
+    222,
+    198,
+    99986,
+    220
+  ],
+  "native_text": " amber glass tile amber glass tile amber glass tile amber glass tile",
+  "prefill_ms": [
+    120.908,
+    12.606
+  ],
+  "prefill_n": [
+    127,
+    4
+  ],
+  "cancel_False_ms": 1.2,
+  "cancel_True_ms": 43.8,
+  "terminal": "resize, session rotation, real response, clear, quit",
+  "reconnect": "backend failure surfaced, retry after backend restart succeeded"
+}

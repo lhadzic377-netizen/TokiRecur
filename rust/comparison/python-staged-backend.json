@@ -1,0 +1,25 @@
+{
+  "logs": "/tmp/toki-e2e-40f1owr_",
+  "start_ms": 1053.8,
+  "token_ids": [
+    50203,
+    10838,
+    99,
+    222,
+    198,
+    99986,
+    220
+  ],
+  "native_text": " amber glass tile amber glass tile amber glass tile amber glass tile",
+  "prefill_ms": [
+    108.142,
+    12.404
+  ],
+  "prefill_n": [
+    127,
+    4
+  ],
+  "cancel_False_ms": 1.2,
+  "cancel_True_ms": 1.2,
+  "terminal": "resize, session rotation, real response, clear, quit"
+}

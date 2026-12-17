@@ -1,0 +1,11 @@
+[request]
+method = "GET"
+path = "/healthz"
+
+[response]
+status = 200
+literal = ["body"]
+optional_headers = []
+
+[response.headers]
+content-type = "application/json"

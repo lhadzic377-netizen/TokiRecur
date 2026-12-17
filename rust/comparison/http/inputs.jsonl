@@ -1,0 +1,12 @@
+{"name":"health","method":"GET","path":"/healthz"}
+{"name":"anthropic-hello","method":"GET","path":"/anthropic/api/hello"}
+{"name":"anthropic-head","method":"HEAD","path":"/anthropic/api/hello"}
+{"name":"openai-models","method":"GET","path":"/v1/models","headers":{"Authorization":"Bearer synthetic-key"}}
+{"name":"openai-model","method":"GET","path":"/v1/models/default","headers":{"Authorization":"Bearer synthetic-key"}}
+{"name":"gemini-models","method":"GET","path":"/v1beta/models","headers":{"x-goog-api-key":"synthetic-key"}}
+{"name":"missing-auth","method":"GET","path":"/v1/models"}
+{"name":"wrong-gemini-auth","method":"GET","path":"/v1beta/models","headers":{"x-goog-api-key":"wrong-key"}}
+{"name":"missing-anthropic-auth","method":"POST","path":"/v1/messages/count_tokens"}
+{"name":"anthropic-count","method":"POST","path":"/v1/messages/count_tokens","headers":{"x-api-key":"synthetic-key","Content-Type":"application/json"},"body":"{\"system\":\"An example.\",\"messages\":[{\"role\":\"user\",\"content\":\"Count these tokens 🦀\"}]}"}
+{"name":"anthropic-blocks","method":"POST","path":"/anthropic/v1/messages/count_tokens","headers":{"x-api-key":"synthetic-key","Content-Type":"application/json"},"body":"{\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"first\"},{\"type\":\"tool_result\",\"content\":[{\"type\":\"text\",\"text\":\"nested\"}]}]}]}"}
+{"name":"responses-count","method":"POST","path":"/v1/responses/input_tokens","headers":{"Authorization":"Bearer synthetic-key","Content-Type":"application/json"},"body":"{\"input\":\"Count this sentence.\",\"instructions\":\"Use plain text.\"}"}

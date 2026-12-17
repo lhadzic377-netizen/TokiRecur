@@ -29,3 +29,6 @@ toki.env
 # is in progress. It is not part of tokirecur, and its target/ is 1.9GB of
 # build output. Untracked until it gets its own repository.
 makepad_toki/
+
+# Rust daemon preview build output
+rust/target/

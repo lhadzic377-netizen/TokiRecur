@@ -1,0 +1,15 @@
+[request]
+method = "POST"
+path = "/v1/responses/input_tokens"
+body = '{"input":"Count this sentence.","instructions":"Use plain text."}'
+
+[request.headers]
+Authorization = "Bearer synthetic-key"
+Content-Type = "application/json"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "application/json"

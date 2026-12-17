@@ -1,0 +1,11 @@
+[request]
+method = "POST"
+path = "/v1/messages/count_tokens"
+
+[response]
+status = 401
+optional_headers = []
+
+[response.headers]
+content-type = "application/json"
+www-authenticate = "Bearer"

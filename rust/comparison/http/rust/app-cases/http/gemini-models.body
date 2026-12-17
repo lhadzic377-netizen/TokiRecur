@@ -1,0 +1,1 @@
+{"models":[{"name":"models/fixture-qwen","displayName":"fixture-qwen","supportedGenerationMethods":["generateContent","streamGenerateContent"]}]}

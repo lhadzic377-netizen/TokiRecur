@@ -1,0 +1,13 @@
+{
+  "schema": "rust-anything/app-cases@1",
+  "name": "toki",
+  "run": [
+    "/home/lukehadzic/tokirecur/.venv/bin/python",
+    "-m",
+    "tokirecur.cli"
+  ],
+  "timeout_secs": 30,
+  "recorded": [
+    "version"
+  ]
+}

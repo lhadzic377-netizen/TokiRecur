@@ -1,0 +1,15 @@
+[request]
+method = "POST"
+path = "/anthropic/v1/messages/count_tokens"
+body = '{"messages":[{"role":"user","content":[{"type":"text","text":"first"},{"type":"tool_result","content":[{"type":"text","text":"nested"}]}]}]}'
+
+[request.headers]
+Content-Type = "application/json"
+x-api-key = "synthetic-key"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "application/json"

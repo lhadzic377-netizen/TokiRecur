@@ -1,0 +1,14 @@
+[request]
+method = "GET"
+path = "/v1/models"
+
+[request.headers]
+Authorization = "Bearer synthetic-key"
+
+[response]
+status = 200
+literal = ["body"]
+optional_headers = []
+
+[response.headers]
+content-type = "application/json"

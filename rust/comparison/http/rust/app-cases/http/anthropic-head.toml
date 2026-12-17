@@ -1,0 +1,10 @@
+[request]
+method = "HEAD"
+path = "/anthropic/api/hello"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "application/json"

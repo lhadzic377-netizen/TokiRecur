@@ -1,0 +1,920 @@
+{
+  "schema": "rust-anything/obligations-summary@1",
+  "language": "python",
+  "shape": "server",
+  "families": [
+    {
+      "family": "export",
+      "completeness": "partial",
+      "count": 1177,
+      "reason": "3 sites could not be enumerated (first at src/tokirecur/dashboard/static/app.js:1)",
+      "detectors": [
+        "tree-sitter-exports"
+      ],
+      "at": "/families/0"
+    },
+    {
+      "family": "command",
+      "completeness": "partial",
+      "count": 50,
+      "reason": "16 sites could not be enumerated (first at src/tokirecur/api/app.py:37)",
+      "detectors": [
+        "tree-sitter-surface",
+        "argparse",
+        "click"
+      ],
+      "at": "/families/1"
+    },
+    {
+      "family": "flag",
+      "completeness": "partial",
+      "count": 157,
+      "reason": "17 sites could not be enumerated (first at src/tokirecur/api/app.py:37)",
+      "detectors": [
+        "tree-sitter-surface",
+        "argparse",
+        "click"
+      ],
+      "at": "/families/2"
+    },
+    {
+      "family": "route",
+      "completeness": "partial",
+      "count": 42,
+      "reason": "13 sites could not be enumerated (first at src/tokirecur/api/app.py:37)",
+      "detectors": [
+        "tree-sitter-surface",
+        "fastapi"
+      ],
+      "at": "/families/3"
+    },
+    {
+      "family": "env",
+      "completeness": "partial",
+      "count": 111,
+      "reason": "67 sites could not be enumerated (first at comparison/probe.py:140)",
+      "detectors": [
+        "tree-sitter-surface",
+        "os",
+        "shutil",
+        "tempfile",
+        "webbrowser"
+      ],
+      "at": "/families/4"
+    },
+    {
+      "family": "error-path",
+      "completeness": "partial",
+      "count": 325,
+      "reason": "2 sites could not be scanned, so error paths may be missing (first at src/tokirecur/dashboard/static/app.js:1)",
+      "detectors": [
+        "tree-sitter-raise"
+      ],
+      "at": "/families/5"
+    }
+  ],
+  "obligations": [
+    {
+      "id": "export:comparison/backend-switch.py#exchange",
+      "family": "export",
+      "name": "exchange",
+      "site": "comparison/backend-switch.py:9",
+      "unit": "comparison/",
+      "detail": null,
+      "at": "/obligations/0"
+    },
+    {
+      "id": "export:comparison/backend-switch.py#main",
+      "family": "export",
+      "name": "main",
+      "site": "comparison/backend-switch.py:18",
+      "unit": "comparison/",
+      "detail": null,
+      "at": "/obligations/1"
+    },
+    {
+      "id": "export:comparison/probe.py#free_port",
+      "family": "export",
+      "name": "free_port",
+      "site": "comparison/probe.py:24",
+      "unit": "comparison/",
+      "detail": null,
+      "at": "/obligations/2"
+    },
+    {
+      "id": "export:comparison/probe.py#process",
+      "family": "export",
+      "name": "process",
+      "site": "comparison/probe.py:44",
+      "unit": "comparison/",
+      "detail": null,
+      "at": "/obligations/3"
+    },
+    {
+      "id": "export:comparison/probe.py#run",
+      "family": "export",
+      "name": "run",
+      "site": "comparison/probe.py:133",
+      "unit": "comparison/",
+      "detail": null,
+      "at": "/obligations/4"
+    },
+    {
+      "id": "export:comparison/probe.py#terminal_probe",
+      "family": "export",
+      "name": "terminal_probe",
+      "site": "comparison/probe.py:62",
+      "unit": "comparison/",
+      "detail": null,
+      "at": "/obligations/5"
+    },
+    {
+      "id": "export:comparison/probe.py#wait_for",
+      "family": "export",
+      "name": "wait_for",
+      "site": "comparison/probe.py:30",
+      "unit": "comparison/",
+      "detail": null,
+      "at": "/obligations/6"
+    },
+    {
+      "id": "export:comparison/replay.py#main",
+      "family": "export",
+      "name": "main",
+      "site": "comparison/replay.py:14",
+      "unit": "comparison/",
+      "detail": null,
+      "at": "/obligations/7"
+    },
+    {
+      "id": "export:src/tokirecur/__init__.py#cache_prompt_enabled",
+      "family": "export",
+      "name": "cache_prompt_enabled",
+      "site": "src/tokirecur/__init__.py:8",
+      "unit": "src/tokirecur/",
+      "detail": null,
+      "at": "/obligations/8"
+    },
+    {
+      "id": "export:src/tokirecur/adapters.py#ADAPTER_KINDS",
+      "family": "export",
+      "name": "ADAPTER_KINDS",
+      "site": "src/tokirecur/adapters.py:38",
+      "unit": "src/tokirecur/",
+      "detail": "value",
+      "at": "/obligations/9"
+    },
+    {
+      "id": "command:src/tokirecur/cli/__init__.py#bench",
+      "family": "command",
+      "name": "bench",
+      "site": "src/tokirecur/cli/__init__.py:361",
+      "unit": "src/tokirecur/cli/",
+      "detail": null,
+      "at": "/obligations/1177"
+    },
+    {
+      "id": "command:src/tokirecur/cli/__init__.py#dashboard",
+      "family": "command",
+      "name": "dashboard",
+      "site": "src/tokirecur/cli/__init__.py:379",
+      "unit": "src/tokirecur/cli/",
+      "detail": null,
+      "at": "/obligations/1178"
+    },
+    {
+      "id": "command:src/tokirecur/cli/__init__.py#diff",
+      "family": "command",
+      "name": "diff",
+      "site": "src/tokirecur/cli/__init__.py:486",
+      "unit": "src/tokirecur/cli/",
+      "detail": null,
+      "at": "/obligations/1179"
+    },
+    {
+      "id": "command:src/tokirecur/cli/__init__.py#doctor",
+      "family": "command",
+      "name": "doctor",
+      "site": "src/tokirecur/cli/__init__.py:645",
+      "unit": "src/tokirecur/cli/",
+      "detail": null,
+      "at": "/obligations/1180"
+    },
+    {
+      "id": "command:src/tokirecur/cli/__init__.py#down",
+      "family": "command",
+      "name": "down",
+      "site": "src/tokirecur/cli/__init__.py:1209",
+      "unit": "src/tokirecur/cli/",
+      "detail": null,
+      "at": "/obligations/1181"
+    },
+    {
+      "id": "command:src/tokirecur/cli/__init__.py#evict",
+      "family": "command",
+      "name": "evict",
+      "site": "src/tokirecur/cli/__init__.py:343",
+      "unit": "src/tokirecur/cli/",
+      "detail": null,
+      "at": "/obligations/1182"
+    },
+    {
+      "id": "command:src/tokirecur/cli/__init__.py#hardware",
+      "family": "command",
+      "name": "hardware",
+      "site": "src/tokirecur/cli/__init__.py:558",
+      "unit": "src/tokirecur/cli/",
+      "detail": null,
+      "at": "/obligations/1183"
+    },
+    {
+      "id": "command:src/tokirecur/cli/__init__.py#interactive",
+      "family": "command",
+      "name": "interactive",
+      "site": "src/tokirecur/cli/__init__.py:1327",
+      "unit": "src/tokirecur/cli/",
+      "detail": null,
+      "at": "/obligations/1184"
+    },
+    {
+      "id": "command:src/tokirecur/cli/__init__.py#model",
+      "family": "command",
+      "name": "model",
+      "site": "src/tokirecur/cli/__init__.py:1337",
+      "unit": "src/tokirecur/cli/",
+      "detail": null,
+      "at": "/obligations/1185"
+    },
+    {
+      "id": "command:src/tokirecur/cli/__init__.py#model adapter",
+      "family": "command",
+      "name": "model adapter",
+      "site": "src/tokirecur/cli/__init__.py:1483",
+      "unit": "src/tokirecur/cli/",
+      "detail": null,
+      "at": "/obligations/1186"
+    },
+    {
+      "id": "flag:comparison/backend-switch.py#<action>",
+      "family": "flag",
+      "name": "<action>",
+      "site": "comparison/backend-switch.py:20",
+      "unit": "comparison/",
+      "detail": "positional",
+      "at": "/obligations/1227"
+    },
+    {
+      "id": "flag:comparison/probe.py#--source",
+      "family": "flag",
+      "name": "--source",
+      "site": "comparison/probe.py:253",
+      "unit": "comparison/",
+      "detail": null,
+      "at": "/obligations/1228"
+    },
+    {
+      "id": "flag:comparison/probe.py#--terminal",
+      "family": "flag",
+      "name": "--terminal",
+      "site": "comparison/probe.py:254",
+      "unit": "comparison/",
+      "detail": null,
+      "at": "/obligations/1229"
+    },
+    {
+      "id": "flag:comparison/probe.py#<binary>",
+      "family": "flag",
+      "name": "<binary>",
+      "site": "comparison/probe.py:251",
+      "unit": "comparison/",
+      "detail": "positional",
+      "at": "/obligations/1230"
+    },
+    {
+      "id": "flag:comparison/probe.py#<model>",
+      "family": "flag",
+      "name": "<model>",
+      "site": "comparison/probe.py:252",
+      "unit": "comparison/",
+      "detail": "positional",
+      "at": "/obligations/1231"
+    },
+    {
+      "id": "flag:comparison/replay.py#--rust",
+      "family": "flag",
+      "name": "--rust",
+      "site": "comparison/replay.py:18",
+      "unit": "comparison/",
+      "detail": null,
+      "at": "/obligations/1232"
+    },
+    {
+      "id": "flag:comparison/replay.py#<llama>",
+      "family": "flag",
+      "name": "<llama>",
+      "site": "comparison/replay.py:16",
+      "unit": "comparison/",
+      "detail": "positional",
+      "at": "/obligations/1233"
+    },
+    {
+      "id": "flag:comparison/replay.py#<model>",
+      "family": "flag",
+      "name": "<model>",
+      "site": "comparison/replay.py:17",
+      "unit": "comparison/",
+      "detail": "positional",
+      "at": "/obligations/1234"
+    },
+    {
+      "id": "flag:src/tokirecur/bench/cli.py#--base-url",
+      "family": "flag",
+      "name": "--base-url",
+      "site": "src/tokirecur/bench/cli.py:2748",
+      "unit": "src/tokirecur/",
+      "detail": null,
+      "at": "/obligations/1235"
+    },
+    {
+      "id": "flag:src/tokirecur/bench/cli.py#--cache-dir",
+      "family": "flag",
+      "name": "--cache-dir",
+      "site": "src/tokirecur/bench/cli.py:2815",
+      "unit": "src/tokirecur/",
+      "detail": null,
+      "at": "/obligations/1236"
+    },
+    {
+      "id": "route:src/tokirecur/api/app.py#DELETE /cache/{cache_id}",
+      "family": "route",
+      "name": "DELETE /cache/{cache_id}",
+      "site": "src/tokirecur/api/app.py:3412",
+      "unit": "src/tokirecur/api/",
+      "detail": "handler cache_delete",
+      "at": "/obligations/1384"
+    },
+    {
+      "id": "route:src/tokirecur/api/app.py#GET /anthropic/api/hello",
+      "family": "route",
+      "name": "GET /anthropic/api/hello",
+      "site": "src/tokirecur/api/app.py:2957",
+      "unit": "src/tokirecur/api/",
+      "detail": "handler anthropic_hello",
+      "at": "/obligations/1385"
+    },
+    {
+      "id": "route:src/tokirecur/api/app.py#GET /cache/list",
+      "family": "route",
+      "name": "GET /cache/list",
+      "site": "src/tokirecur/api/app.py:3405",
+      "unit": "src/tokirecur/api/",
+      "detail": "handler cache_list",
+      "at": "/obligations/1386"
+    },
+    {
+      "id": "route:src/tokirecur/api/app.py#GET /cache/stats",
+      "family": "route",
+      "name": "GET /cache/stats",
+      "site": "src/tokirecur/api/app.py:1349",
+      "unit": "src/tokirecur/api/",
+      "detail": "handler cache_stats",
+      "at": "/obligations/1387"
+    },
+    {
+      "id": "route:src/tokirecur/api/app.py#GET /healthz",
+      "family": "route",
+      "name": "GET /healthz",
+      "site": "src/tokirecur/api/app.py:1329",
+      "unit": "src/tokirecur/api/",
+      "detail": "handler healthz",
+      "at": "/obligations/1388"
+    },
+    {
+      "id": "route:src/tokirecur/api/app.py#GET /memory",
+      "family": "route",
+      "name": "GET /memory",
+      "site": "src/tokirecur/api/app.py:1394",
+      "unit": "src/tokirecur/api/",
+      "detail": "handler memory_list",
+      "at": "/obligations/1389"
+    },
+    {
+      "id": "route:src/tokirecur/api/app.py#GET /metrics",
+      "family": "route",
+      "name": "GET /metrics",
+      "site": "src/tokirecur/api/app.py:1333",
+      "unit": "src/tokirecur/api/",
+      "detail": "handler metrics",
+      "at": "/obligations/1390"
+    },
+    {
+      "id": "route:src/tokirecur/api/app.py#GET /v1/cache/state",
+      "family": "route",
+      "name": "GET /v1/cache/state",
+      "site": "src/tokirecur/api/app.py:1371",
+      "unit": "src/tokirecur/api/",
+      "detail": "handler cache_state",
+      "at": "/obligations/1391"
+    },
+    {
+      "id": "route:src/tokirecur/api/app.py#GET /v1/health/llama",
+      "family": "route",
+      "name": "GET /v1/health/llama",
+      "site": "src/tokirecur/api/app.py:1433",
+      "unit": "src/tokirecur/api/",
+      "detail": "handler health_llama",
+      "at": "/obligations/1392"
+    },
+    {
+      "id": "route:src/tokirecur/api/app.py#GET /v1/metrics/live",
+      "family": "route",
+      "name": "GET /v1/metrics/live",
+      "site": "src/tokirecur/api/app.py:1825",
+      "unit": "src/tokirecur/api/",
+      "detail": "handler metrics_live",
+      "at": "/obligations/1393"
+    },
+    {
+      "id": "env:APPDATA",
+      "family": "env",
+      "name": "APPDATA",
+      "site": "src/tokirecur/clilauncher.py:364",
+      "unit": "src/tokirecur/",
+      "detail": "default \"\"",
+      "at": "/obligations/1426"
+    },
+    {
+      "id": "env:BROWSER",
+      "family": "env",
+      "name": "BROWSER",
+      "site": "src/tokirecur/clilauncher.py:317",
+      "unit": "src/tokirecur/",
+      "detail": "read by webbrowser.open",
+      "at": "/obligations/1427"
+    },
+    {
+      "id": "env:CLINE_TOKIRECUR_CONFIG",
+      "family": "env",
+      "name": "CLINE_TOKIRECUR_CONFIG",
+      "site": "src/tokirecur/ctl/__init__.py:5576",
+      "unit": "src/tokirecur/",
+      "detail": null,
+      "at": "/obligations/1428"
+    },
+    {
+      "id": "env:CODEX_HOME",
+      "family": "env",
+      "name": "CODEX_HOME",
+      "site": "src/tokirecur/ctl/__init__.py:7490",
+      "unit": "src/tokirecur/",
+      "detail": "default str(Path.home() / \".codex\")",
+      "at": "/obligations/1429"
+    },
+    {
+      "id": "env:COMSPEC",
+      "family": "env",
+      "name": "COMSPEC",
+      "site": "src/tokirecur/winproc.py:140",
+      "unit": "src/tokirecur/",
+      "detail": null,
+      "at": "/obligations/1430"
+    },
+    {
+      "id": "env:CUDA_PATH",
+      "family": "env",
+      "name": "CUDA_PATH",
+      "site": "src/tokirecur/cli/__init__.py:2097",
+      "unit": "src/tokirecur/cli/",
+      "detail": null,
+      "at": "/obligations/1431"
+    },
+    {
+      "id": "env:DISPLAY",
+      "family": "env",
+      "name": "DISPLAY",
+      "site": "src/tokirecur/clipboard.py:81",
+      "unit": "src/tokirecur/",
+      "detail": null,
+      "at": "/obligations/1432"
+    },
+    {
+      "id": "env:DSH_HOME",
+      "family": "env",
+      "name": "DSH_HOME",
+      "site": "src/tokirecur/ctl/__init__.py:5598",
+      "unit": "src/tokirecur/",
+      "detail": null,
+      "at": "/obligations/1433"
+    },
+    {
+      "id": "env:FACTORY_CONFIG",
+      "family": "env",
+      "name": "FACTORY_CONFIG",
+      "site": "src/tokirecur/ctl/__init__.py:5568",
+      "unit": "src/tokirecur/",
+      "detail": null,
+      "at": "/obligations/1434"
+    },
+    {
+      "id": "env:FACTORY_HOME",
+      "family": "env",
+      "name": "FACTORY_HOME",
+      "site": "src/tokirecur/ctl/__init__.py:5571",
+      "unit": "src/tokirecur/",
+      "detail": null,
+      "at": "/obligations/1435"
+    },
+    {
+      "id": "error:comparison/backend-switch.py#exchange:raise OSError(ctypes.get_errno(), \"could not exchange the tw",
+      "family": "error-path",
+      "name": "exchange",
+      "site": "comparison/backend-switch.py:15",
+      "unit": "comparison/",
+      "detail": "raise OSError(ctypes.get_errno(), \"could not exchange the two backend paths\")",
+      "at": "/obligations/1537"
+    },
+    {
+      "id": "error:comparison/backend-switch.py#main:p.error(\"expected the original default binary directory\")",
+      "family": "error-path",
+      "name": "main",
+      "site": "comparison/backend-switch.py:28",
+      "unit": "comparison/",
+      "detail": "p.error(\"expected the original default binary directory\")",
+      "at": "/obligations/1538"
+    },
+    {
+      "id": "error:comparison/backend-switch.py#main:p.error(\"the active backend is no longer the expected build\"",
+      "family": "error-path",
+      "name": "main",
+      "site": "comparison/backend-switch.py:39",
+      "unit": "comparison/",
+      "detail": "p.error(\"the active backend is no longer the expected build\")",
+      "at": "/obligations/1539"
+    },
+    {
+      "id": "error:comparison/backend-switch.py#main:p.error(\"the original binary directory is missing\")",
+      "family": "error-path",
+      "name": "main",
+      "site": "comparison/backend-switch.py:41",
+      "unit": "comparison/",
+      "detail": "p.error(\"the original binary directory is missing\")",
+      "at": "/obligations/1540"
+    },
+    {
+      "id": "error:comparison/backend-switch.py#main:p.error(\"the staged build is missing\")",
+      "family": "error-path",
+      "name": "main",
+      "site": "comparison/backend-switch.py:30",
+      "unit": "comparison/",
+      "detail": "p.error(\"the staged build is missing\")",
+      "at": "/obligations/1541"
+    },
+    {
+      "id": "error:comparison/backend-switch.py#main:raise",
+      "family": "error-path",
+      "name": "main",
+      "site": "comparison/backend-switch.py:36",
+      "unit": "comparison/",
+      "detail": "raise",
+      "at": "/obligations/1542"
+    },
+    {
+      "id": "error:comparison/probe.py#process:raise",
+      "family": "error-path",
+      "name": "process",
+      "site": "comparison/probe.py:51",
+      "unit": "comparison/",
+      "detail": "raise",
+      "at": "/obligations/1543"
+    },
+    {
+      "id": "error:comparison/probe.py#read_until:raise AssertionError(f\"terminal did not show {text!r}\")",
+      "family": "error-path",
+      "name": "read_until",
+      "site": "comparison/probe.py:89",
+      "unit": "comparison/",
+      "detail": "raise AssertionError(f\"terminal did not show {text!r}\")",
+      "at": "/obligations/1544"
+    },
+    {
+      "id": "error:comparison/probe.py#wait_for:raise AssertionError(\"readiness or slot release timed out\")",
+      "family": "error-path",
+      "name": "wait_for",
+      "site": "comparison/probe.py:40",
+      "unit": "comparison/",
+      "detail": "raise AssertionError(\"readiness or slot release timed out\")",
+      "at": "/obligations/1545"
+    },
+    {
+      "id": "error:src/tokirecur/adapters.py#AdapterMode.launch_args:raise ValueError( f\"adapter mode '{self.id}' has kind '{self",
+      "family": "error-path",
+      "name": "AdapterMode.launch_args",
+      "site": "src/tokirecur/adapters.py:180",
+      "unit": "src/tokirecur/",
+      "detail": "raise ValueError( f\"adapter mode '{self.id}' has kind '{self.kind}', which this \" f\"build cannot attach (known kinds: {', '.join(ADAPTER_KINDS)})\" )",
+      "at": "/obligations/1546"
+    }
+  ],
+  "unresolved": [
+    {
+      "family": "export",
+      "site": "src/tokirecur/dashboard/static/app.js:1",
+      "reason": "3 TypeScript/JavaScript files are not read by the Python scan (src/tokirecur/dashboard/static/app.js, src/tokirecur/tui/cline-ai-sdk-preload.js, src/tokirecur/web/static/app.js)",
+      "at": "/unresolved/0"
+    },
+    {
+      "family": "export",
+      "site": "src/tokirecur/tui/art.py:336",
+      "reason": "a module-level `__getattr__` provides names that are not listed",
+      "at": "/unresolved/1"
+    },
+    {
+      "family": "export",
+      "site": "src/tokirecur/tui/launcher.py:2541",
+      "reason": "`__import__(\"sys\")` loads a module by name: it is not followed",
+      "at": "/unresolved/2"
+    },
+    {
+      "family": "command",
+      "site": "src/tokirecur/api/app.py:37",
+      "reason": "package prometheus_client is not one rust-anything knows: it may declare commands, flags or routes, or read the environment (imported by 2 files)",
+      "at": "/unresolved/3"
+    },
+    {
+      "family": "command",
+      "site": "src/tokirecur/bench/cli.py:2642",
+      "reason": "package sentence_transformers is not one rust-anything knows: it may declare commands, flags or routes, or read the environment",
+      "at": "/unresolved/4"
+    },
+    {
+      "family": "command",
+      "site": "src/tokirecur/bench/cli.py:3018",
+      "reason": "sys.argv is read directly",
+      "at": "/unresolved/5"
+    },
+    {
+      "family": "command",
+      "site": "src/tokirecur/cli/__init__.py:87",
+      "reason": "package uvicorn is not one rust-anything knows: it may declare commands, flags or routes, or read the environment (imported by 3 files)",
+      "at": "/unresolved/6"
+    },
+    {
+      "family": "command",
+      "site": "src/tokirecur/cli/__init__.py:364",
+      "reason": "sys.argv is read directly",
+      "at": "/unresolved/7"
+    },
+    {
+      "family": "command",
+      "site": "src/tokirecur/cli/__init__.py:4384",
+      "reason": "click command cli is passed to click.Context; what is added to it there is not enumerated",
+      "at": "/unresolved/8"
+    },
+    {
+      "family": "command",
+      "site": "src/tokirecur/cli/__init__.py:4394",
+      "reason": "click command cli is passed to click.Context; what is added to it there is not enumerated",
+      "at": "/unresolved/9"
+    },
+    {
+      "family": "command",
+      "site": "src/tokirecur/cli/__init__.py:4437",
+      "reason": "click command cli is passed to click.Context; what is added to it there is not enumerated",
+      "at": "/unresolved/10"
+    },
+    {
+      "family": "command",
+      "site": "src/tokirecur/ctl/__init__.py:2241",
+      "reason": "package huggingface_hub is not one rust-anything knows: it may declare commands, flags or routes, or read the environment (imported by 3 files)",
+      "at": "/unresolved/11"
+    },
+    {
+      "family": "command",
+      "site": "src/tokirecur/dashboard/static/app.js:1",
+      "reason": "3 TypeScript/JavaScript files are not read by the Python scan (src/tokirecur/dashboard/static/app.js, src/tokirecur/tui/cline-ai-sdk-preload.js, src/tokirecur/web/static/app.js)",
+      "at": "/unresolved/12"
+    },
+    {
+      "family": "flag",
+      "site": "src/tokirecur/api/app.py:37",
+      "reason": "package prometheus_client is not one rust-anything knows: it may declare commands, flags or routes, or read the environment (imported by 2 files)",
+      "at": "/unresolved/19"
+    },
+    {
+      "family": "flag",
+      "site": "src/tokirecur/bench/cli.py:2642",
+      "reason": "package sentence_transformers is not one rust-anything knows: it may declare commands, flags or routes, or read the environment",
+      "at": "/unresolved/20"
+    },
+    {
+      "family": "flag",
+      "site": "src/tokirecur/bench/cli.py:3018",
+      "reason": "sys.argv is read directly",
+      "at": "/unresolved/21"
+    },
+    {
+      "family": "flag",
+      "site": "src/tokirecur/cli/__init__.py:87",
+      "reason": "package uvicorn is not one rust-anything knows: it may declare commands, flags or routes, or read the environment (imported by 3 files)",
+      "at": "/unresolved/22"
+    },
+    {
+      "family": "flag",
+      "site": "src/tokirecur/cli/__init__.py:361",
+      "reason": "context_settings may accept arguments the command does not declare",
+      "at": "/unresolved/23"
+    },
+    {
+      "family": "flag",
+      "site": "src/tokirecur/cli/__init__.py:364",
+      "reason": "sys.argv is read directly",
+      "at": "/unresolved/24"
+    },
+    {
+      "family": "flag",
+      "site": "src/tokirecur/cli/__init__.py:4384",
+      "reason": "click command cli is passed to click.Context; what is added to it there is not enumerated",
+      "at": "/unresolved/25"
+    },
+    {
+      "family": "flag",
+      "site": "src/tokirecur/cli/__init__.py:4394",
+      "reason": "click command cli is passed to click.Context; what is added to it there is not enumerated",
+      "at": "/unresolved/26"
+    },
+    {
+      "family": "flag",
+      "site": "src/tokirecur/cli/__init__.py:4437",
+      "reason": "click command cli is passed to click.Context; what is added to it there is not enumerated",
+      "at": "/unresolved/27"
+    },
+    {
+      "family": "flag",
+      "site": "src/tokirecur/ctl/__init__.py:2241",
+      "reason": "package huggingface_hub is not one rust-anything knows: it may declare commands, flags or routes, or read the environment (imported by 3 files)",
+      "at": "/unresolved/28"
+    },
+    {
+      "family": "route",
+      "site": "src/tokirecur/api/app.py:37",
+      "reason": "package prometheus_client is not one rust-anything knows: it may declare commands, flags or routes, or read the environment (imported by 2 files)",
+      "at": "/unresolved/36"
+    },
+    {
+      "family": "route",
+      "site": "src/tokirecur/bench/cli.py:2642",
+      "reason": "package sentence_transformers is not one rust-anything knows: it may declare commands, flags or routes, or read the environment",
+      "at": "/unresolved/37"
+    },
+    {
+      "family": "route",
+      "site": "src/tokirecur/cli/__init__.py:87",
+      "reason": "package uvicorn is not one rust-anything knows: it may declare commands, flags or routes, or read the environment (imported by 3 files)",
+      "at": "/unresolved/38"
+    },
+    {
+      "family": "route",
+      "site": "src/tokirecur/ctl/__init__.py:2241",
+      "reason": "package huggingface_hub is not one rust-anything knows: it may declare commands, flags or routes, or read the environment (imported by 3 files)",
+      "at": "/unresolved/39"
+    },
+    {
+      "family": "route",
+      "site": "src/tokirecur/dashboard/server.py:174",
+      "reason": "routes of StaticFiles(directory=str(STATIC_DIR)), which are not read here, are mounted under a prefix (path \"/static\"); listed paths under it are relative",
+      "at": "/unresolved/40"
+    },
+    {
+      "family": "route",
+      "site": "src/tokirecur/dashboard/static/app.js:1",
+      "reason": "3 TypeScript/JavaScript files are not read by the Python scan (src/tokirecur/dashboard/static/app.js, src/tokirecur/tui/cline-ai-sdk-preload.js, src/tokirecur/web/static/app.js)",
+      "at": "/unresolved/41"
+    },
+    {
+      "family": "route",
+      "site": "src/tokirecur/index/__init__.py:386",
+      "reason": "package hnswlib is not one rust-anything knows: it may declare commands, flags or routes, or read the environment",
+      "at": "/unresolved/42"
+    },
+    {
+      "family": "route",
+      "site": "src/tokirecur/public_gateway.py:11",
+      "reason": "package anyio is not one rust-anything knows: it may declare commands, flags or routes, or read the environment",
+      "at": "/unresolved/43"
+    },
+    {
+      "family": "route",
+      "site": "src/tokirecur/public_gateway.py:93",
+      "reason": "the path is matched by hand",
+      "at": "/unresolved/44"
+    },
+    {
+      "family": "route",
+      "site": "src/tokirecur/repl.py:642",
+      "reason": "package prompt_toolkit is not one rust-anything knows: it may declare commands, flags or routes, or read the environment",
+      "at": "/unresolved/45"
+    },
+    {
+      "family": "env",
+      "site": "comparison/probe.py:140",
+      "reason": "the whole environment is read, not named variables",
+      "at": "/unresolved/49"
+    },
+    {
+      "family": "env",
+      "site": "comparison/replay.py:25",
+      "reason": "environment variable name is not a string literal",
+      "at": "/unresolved/50"
+    },
+    {
+      "family": "env",
+      "site": "comparison/replay.py:26",
+      "reason": "environment variable name is not a string literal",
+      "at": "/unresolved/51"
+    },
+    {
+      "family": "env",
+      "site": "src/tokirecur/api/app.py:37",
+      "reason": "package prometheus_client is not one rust-anything knows: it may declare commands, flags or routes, or read the environment (imported by 2 files)",
+      "at": "/unresolved/52"
+    },
+    {
+      "family": "env",
+      "site": "src/tokirecur/api/app.py:3476",
+      "reason": "environment variable name is not a string literal",
+      "at": "/unresolved/53"
+    },
+    {
+      "family": "env",
+      "site": "src/tokirecur/bench/cli.py:2642",
+      "reason": "package sentence_transformers is not one rust-anything knows: it may declare commands, flags or routes, or read the environment",
+      "at": "/unresolved/54"
+    },
+    {
+      "family": "env",
+      "site": "src/tokirecur/bench/cli.py:2865",
+      "reason": "a path is expanded with expanduser; whether it reads the home directory variable is not known",
+      "at": "/unresolved/55"
+    },
+    {
+      "family": "env",
+      "site": "src/tokirecur/bench/cli.py:2871",
+      "reason": "a path is expanded with expanduser; whether it reads the home directory variable is not known",
+      "at": "/unresolved/56"
+    },
+    {
+      "family": "env",
+      "site": "src/tokirecur/bench/cli.py:3050",
+      "reason": "a path is expanded with expanduser; whether it reads the home directory variable is not known",
+      "at": "/unresolved/57"
+    },
+    {
+      "family": "env",
+      "site": "src/tokirecur/claude_compat.py:53",
+      "reason": "a path is expanded with expanduser; whether it reads the home directory variable is not known",
+      "at": "/unresolved/58"
+    },
+    {
+      "family": "error-path",
+      "site": "src/tokirecur/dashboard/static/app.js:1",
+      "reason": "3 TypeScript/JavaScript files are not read by the Python scan (src/tokirecur/dashboard/static/app.js, src/tokirecur/tui/cline-ai-sdk-preload.js, src/tokirecur/web/static/app.js)",
+      "at": "/unresolved/116"
+    },
+    {
+      "family": "error-path",
+      "site": "src/tokirecur/tui/launcher.py:2541",
+      "reason": "`__import__(\"sys\")` loads a module by name: it is not followed",
+      "at": "/unresolved/117"
+    }
+  ],
+  "delivery": {
+    "complete": false,
+    "budget_bytes": 32768,
+    "budget_source": "default",
+    "complete_bytes": 415562,
+    "estimated_complete_tokens": 138521,
+    "omitted": [
+      {
+        "at": "/obligations",
+        "total": 1862,
+        "listed": 60
+      },
+      {
+        "at": "/unresolved",
+        "total": 118,
+        "listed": 45
+      }
+    ],
+    "result_id": "a44bae9a3348bc9f41a128e460667b5ea9e533f2736e0bf1b836729cce2ab915",
+    "retained": "/home/lukehadzic/.cache/rust-anything/results/a44bae9a3348bc9f41a128e460667b5ea9e533f2736e0bf1b836729cce2ab915.json",
+    "next": {
+      "tool": "result",
+      "arguments": {
+        "id": "a44bae9a3348bc9f41a128e460667b5ea9e533f2736e0bf1b836729cce2ab915",
+        "pointer": "/obligations"
+      }
+    },
+    "cli": "rust-anything result a44bae9a3348bc9f41a128e460667b5ea9e533f2736e0bf1b836729cce2ab915 --pointer /obligations",
+    "note": "This is the summary: the summary was asked for. Every list above holds its first items, each with `at`, its JSON pointer in the complete result; `omitted` counts what was left out. Read any part with the `result` tool (`next` is the call for the first list left out; `pointer` selects, `match` filters a list by its fields, `offset` pages it), or call again with `detail: \"complete\"` for everything at once. The complete result is kept for 7 days."
+  }
+}

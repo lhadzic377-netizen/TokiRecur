@@ -1,0 +1,33 @@
+{
+  "schema": "rust-anything/app-cases@1",
+  "name": "reference",
+  "run": [
+    "bash",
+    "/home/lukehadzic/tokirecur-rust/comparison/http/reference.sh"
+  ],
+  "normalize": [
+    "key-order"
+  ],
+  "normalizers": {
+    "created": "\"created\"\\s*:\\s*[0-9]+",
+    "time": "\"ts\"\\s*:\\s*[0-9]+(\\.[0-9]+)?"
+  },
+  "timeout_secs": 30,
+  "http": {
+    "ready_request": "GET /healthz"
+  },
+  "recorded": [
+    "anthropic-blocks",
+    "anthropic-count",
+    "anthropic-head",
+    "anthropic-hello",
+    "gemini-models",
+    "health",
+    "missing-anthropic-auth",
+    "missing-auth",
+    "openai-model",
+    "openai-models",
+    "responses-count",
+    "wrong-gemini-auth"
+  ]
+}

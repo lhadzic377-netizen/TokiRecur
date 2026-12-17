@@ -1,0 +1,15 @@
+[request]
+method = "POST"
+path = "/v1/messages/count_tokens"
+body = '{"system":"An example.","messages":[{"role":"user","content":"Count these tokens 🦀"}]}'
+
+[request.headers]
+Content-Type = "application/json"
+x-api-key = "synthetic-key"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+content-type = "application/json"

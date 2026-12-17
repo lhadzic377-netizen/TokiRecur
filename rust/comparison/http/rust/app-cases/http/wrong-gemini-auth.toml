@@ -1,0 +1,13 @@
+[request]
+method = "GET"
+path = "/v1beta/models"
+
+[request.headers]
+x-goog-api-key = "wrong-key"
+
+[response]
+status = 401
+optional_headers = []
+
+[response.headers]
+content-type = "application/json"

@@ -1,0 +1,30 @@
+{
+  "python": {
+    "startup_ms_p50": 334.73,
+    "rss_kib_p50": 82572,
+    "health_ms": {
+      "p50": 0.339,
+      "p95": 0.853,
+      "samples": 100
+    },
+    "tokenize_ms": {
+      "p50": 0.842,
+      "p95": 2.275,
+      "samples": 100
+    }
+  },
+  "rust": {
+    "startup_ms_p50": 3.7,
+    "rss_kib_p50": 5396,
+    "health_ms": {
+      "p50": 0.159,
+      "p95": 0.242,
+      "samples": 100
+    },
+    "tokenize_ms": {
+      "p50": 0.264,
+      "p95": 0.807,
+      "samples": 100
+    }
+  }
+}

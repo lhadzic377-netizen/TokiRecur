@@ -1,0 +1,136 @@
+# Rust migration plan: tokirecur-rust (Python)
+
+1 package, 59 source files (33026 lines), 102 test files, 0 UI files, grouped into 9 units.
+
+| Ready | Caution | Blocked | Keep in source language |
+| ---: | ---: | ---: | ---: |
+| 1 | 3 | 5 | 0 |
+
+## Start here
+
+Check runtime dependencies and side effects before porting. Priority combines readiness, loops, tests and size. Test counts show direct runtime imports.
+
+| # | Unit | Status | Next step | Lines | Priority | Readiness | Tests | Bridge | Main risks |
+| ---: | --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- |
+| 1 | `src/tokirecur/cache/` | ready | review | 494 | 64 | 65 | 5 | PyO3 | String offsets and slicing (7); Hash iteration order (2); Dynamic typing (1) |
+| 2 | `src/tokirecur/core/` | caution | review | 1220 | 28 | 8 | 13 | PyO3 | Hash iteration order (6); String offsets and slicing (3); Dynamic typing (14) |
+
+### `src/tokirecur/cache/`
+
+494 lines in 4 files, full import wave 0, priority 64, readiness 65, bridge **PyO3**.
+
+- Leaf: imports no other unit.
+- 5 test files import it directly.
+- `evict_lru_files` logs through `logging`: the port's log lines won't reach Python's logging handlers unless you forward them.
+- String offsets and slicing x7: `src/tokirecur/cache/blob.py:139`, `src/tokirecur/cache/blob.py:148`, `src/tokirecur/cache/blob.py:151`
+- Hash iteration order x2: `src/tokirecur/cache/persistent_pool.py:185`, `src/tokirecur/cache/tree.py:133`
+- Dynamic typing x1: `src/tokirecur/cache/blob.py:121`
+- Integer width and overflow x1: `src/tokirecur/cache/blob.py:59`
+- Exceptions x7: `src/tokirecur/cache/blob.py:138`, `src/tokirecur/cache/blob.py:141`, `src/tokirecur/cache/blob.py:143`
+- Number semantics x3: `src/tokirecur/cache/persistent_pool.py:79`, `src/tokirecur/cache/persistent_pool.py:119`, `src/tokirecur/cache/tree.py:181`
+- Clock and random numbers x2: `src/tokirecur/cache/persistent_pool.py:138`, `src/tokirecur/cache/tree.py:188`
+
+### `src/tokirecur/core/`
+
+1220 lines in 3 files, full import wave 1, priority 28, readiness 8, bridge **PyO3**.
+
+- 1 PyPI dependency not in the crate table: check it by hand.
+- One unit with `src/tokirecur/index/`: they import each other, so they are ported together.
+- 13 test files import it directly.
+- Imports `src/tokirecur/cache/`: port it first, or port them together.
+- Status caution: read its risks before you pick it.
+- Hash iteration order x6: `src/tokirecur/core/recycling.py:318`, `src/tokirecur/core/recycling.py:967`, `src/tokirecur/core/recycling.py:1044`
+- String offsets and slicing x3: `src/tokirecur/core/recycling.py:176`, `src/tokirecur/core/recycling.py:199`
+- Dynamic typing x14: `src/tokirecur/core/recycling.py:107`, `src/tokirecur/core/recycling.py:109`, `src/tokirecur/core/recycling.py:112`
+- Generators x10: `src/tokirecur/core/recycling.py:782`, `src/tokirecur/core/recycling.py:784`, `src/tokirecur/core/recycling.py:786`
+- Async and promises x7: `src/tokirecur/core/recycling.py:707`, `src/tokirecur/core/recycling.py:757`, `src/tokirecur/core/recycling.py:806`
+- Class inheritance x3: `src/tokirecur/core/recycling.py:42`, `src/tokirecur/index/__init__.py:69`, `src/tokirecur/index/__init__.py:373`
+- Integer width and overflow x2: `src/tokirecur/core/recycling.py:223`
+- State outside the arguments (globals, environment) x2: `src/tokirecur/core/recycling.py:289`, `src/tokirecur/core/recycling.py:291`
+- Number semantics x46: `src/tokirecur/core/recycling.py:121`, `src/tokirecur/core/recycling.py:151`, `src/tokirecur/core/recycling.py:166`
+- Exceptions x27: `src/tokirecur/core/recycling.py:538`, `src/tokirecur/core/recycling.py:543`, `src/tokirecur/core/recycling.py:552`
+- Clock and random numbers x6: `src/tokirecur/core/recycling.py:628`, `src/tokirecur/core/recycling.py:672`, `src/tokirecur/core/recycling.py:744`
+
+## Why these picks, and what is left to decide
+
+- `src/tokirecur/cache/`: Pick 1 of 2: priority 64, readiness 65, 494 lines, status ready. Runtime wave 0. Review the flagged boundaries before recording.
+  - Check for time or randomness on this path. Pin those inputs before recording.
+  - 6 of 14 exports cannot cross the bridge as declared: `bridge` keeps them in the original and says why.
+  - Look at `src/tokirecur/cache/persistent_pool.py:138`, `src/tokirecur/cache/blob.py:139`, `src/tokirecur/cache/blob.py:148`, `src/tokirecur/cache/blob.py:151`, `src/tokirecur/cache/persistent_pool.py:185`.
+- `src/tokirecur/core/`: Pick 2 of 2: priority 28, readiness 8, 1220 lines, status caution. Runtime wave 1. The import cycle includes `src/tokirecur/index/`. Check `src/tokirecur/cache/` first. Review the flagged boundaries before recording.
+  - Trace one entry through the cycle and test that boundary before splitting it.
+  - Check for shared state on this path. Compare repeated calls and a fresh run.
+  - Check for time or randomness on this path. Pin those inputs before recording.
+  - No Rust crate is known for `hnswlib`: find one, or port it first.
+  - 7 of 11 exports cannot cross the bridge as declared: `bridge` keeps them in the original and says why.
+  - Look at `src/tokirecur/core/recycling.py:289`, `src/tokirecur/core/recycling.py:628`, `src/tokirecur/core/recycling.py:318`, `src/tokirecur/core/recycling.py:967`, `src/tokirecur/core/recycling.py:1044`.
+
+## Order by package
+
+The full import wave includes type-only dependencies. Use the runtime plan under Start here for port order.
+
+### 1. tokirecur (`.`, portable, 102 test files)
+
+| Full import wave | Unit | Status | Lines | Readiness | Bridge | Main risks |
+| ---: | --- | --- | ---: | ---: | --- | --- |
+| 0 | `src/tokirecur/daemon/` | caution | 175 | 95 | PyO3 | State outside the arguments (globals, environment) (1); Number semantics (2) |
+| 0 | `src/tokirecur/cache/` | ready | 494 | 65 | PyO3 | String offsets and slicing (7); Hash iteration order (2) |
+| 1 | `src/tokirecur/core/` | caution | 1220 | 8 | PyO3 | Hash iteration order (6); String offsets and slicing (3) |
+| 2 | `src/tokirecur/backend/` | caution | 991 | 29 | PyO3 | String offsets and slicing (7); Dynamic typing (33) |
+| 3 | `src/tokirecur/` | blocked | 21358 | 0 | PyO3 | Hash iteration order (74); String offsets and slicing (70) |
+| 4 | `src/tokirecur/dashboard/` | blocked | 170 | 64 | PyO3 | Async and promises (7); Dynamic typing (6) |
+| 4 | `src/tokirecur/web/` | blocked | 939 | 1 | PyO3 | String offsets and slicing (7); Hash iteration order (6) |
+| 4 | `src/tokirecur/api/` | blocked | 3734 | 0 | PyO3 | String offsets and slicing (13); Hash iteration order (3) |
+| 5 | `src/tokirecur/cli/` | blocked | 3945 | 0 | PyO3 | Regex features the `regex` crate lacks (10); String offsets and slicing (7) |
+
+## PyPI dependencies
+
+| Package | Units | Rust | Fit | Note |
+| --- | ---: | --- | --- | --- |
+| `fastapi` | 3 | - | none | Web framework: keep the app in Python. |
+| `uvicorn` | 3 | axum | none | a server is an application rewrite, not a port |
+| `starlette` | 1 | - | none | Web framework: keep the app in Python. |
+| `prometheus-client` | 2 | ? | unknown |  |
+| `hnswlib` | 1 | ? | unknown |  |
+| `huggingface-hub` | 1 | ? | unknown |  |
+| `prompt-toolkit` | 1 | ? | unknown |  |
+| `psutil` | 1 | ? | unknown |  |
+| `pyfiglet` | 1 | ? | unknown |  |
+| `sentence-transformers` | 1 | ? | unknown |  |
+| `textual` | 1 | ? | unknown |  |
+| `numpy` | 2 | ndarray | partial | Broadcasting and dtype rules differ; check numerics. |
+| `pydantic` | 2 | serde, garde | partial | Validation errors will differ. |
+| `anyio` | 1 | tokio | partial |  |
+| `yaml` | 1 | serde_yaml_ng, saphyr | partial | Round-tripping comments is not covered. |
+| `httpx` | 6 | reqwest | good |  |
+| `click` | 2 | clap | good |  |
+| `rich` | 2 | owo-colors, anstream | good |  |
+| `tomli` | 1 | toml | good |  |
+| `tomli-w` | 1 | toml | good |  |
+
+## Blocked
+
+- `src/tokirecur/`: `starlette` has no Rust equivalent.
+- `src/tokirecur/api/`: `fastapi` has no Rust equivalent.
+- `src/tokirecur/cli/`: `uvicorn` has no Rust equivalent.
+- `src/tokirecur/dashboard/`: `fastapi` has no Rust equivalent.
+- `src/tokirecur/web/`: `fastapi` has no Rust equivalent.
+
+## Risk guide
+
+- **String offsets and slicing** (High): Rust slices strings at UTF-8 byte offsets that fall on character boundaries. Convert offsets from the source's indexing units as needed and test with non-ASCII text.
+- **Regex features the `regex` crate lacks** (High): Lookaround, backreferences and the `y` flag are not in the `regex` crate. Use `fancy-regex` for those patterns, or rewrite them, and test them on non-ASCII text: `\w`, `\b` and case-insensitive matching differ between engines even where a pattern compiles. JS `/i` without `u` never matches a non-ASCII letter to an ASCII one, Rust `(?i)` does (`ſ` matches `s`, the Kelvin sign `K` matches `k`): write `(?i-u)` or compare with `eq_ignore_ascii_case`.
+- **Regexes built at runtime** (High): Patterns come from data or config, in the original language's regex syntax. Rust regex syntax differs, so user-visible behavior can change. Pin it with tests on real patterns.
+- **Dynamic code (eval, code built at runtime, computed import)** (High): eval, code built and run at runtime, and computed imports have no Rust equivalent. Keep this part in the original language or replace it with an explicit registry.
+- **Dynamic typing** (Medium): Values whose shape is checked at runtime need an explicit Rust enum or `serde_json::Value`.
+- **Exceptions** (Low): Represent source exceptions with `Result`. Preserve the original exception type and message when errors cross the bridge.
+- **Async and promises** (Medium): Promises become futures. Bridge with napi-rs `async fn` or `wasm-bindgen-futures`, or keep the async shell in JS and port the sync core.
+- **Generators** (Medium): Lazy generators become iterators, or return a collected Vec across the bridge.
+- **Class inheritance** (Medium): Class hierarchies become traits plus composition; `instanceof` checks become enums.
+- **Number semantics** (Low): Python ints have no width: `&`, `|`, `^` and `>>` work on any size and read a negative number as two's complement with endless sign bits (`(1 << 70) | 1` is exact). A Rust integer has a fixed width: pick `i64`, `i128` or a bignum crate deliberately, and test negative values and values past 64 bits.
+- **Integer width and overflow** (Medium): Python ints never overflow; C, Go and Java ints wrap or are undefined on overflow. Pick i64, i128 or a bignum crate deliberately, and use wrapping_* where the source wraps.
+- **Division and modulo** (Medium): Python integer `//` and `%` floor toward negative infinity and the remainder takes the sign of the divisor. Rust `/` and `%` truncate. `div_euclid` and `rem_euclid` equal the floor forms only for a positive divisor (`7.div_euclid(-2)` is -3, Python's `7 // -2` is -4): write `q = a / b; if a % b != 0 && (a < 0) != (b < 0) { q - 1 }` and `r = a % b; if r != 0 && (r < 0) != (b < 0) { r + b }`, and record negative divisors. Floats floor too, but the formulas are for ints: `1.0 // 0.1` is 9.0 where `(1.0 / 0.1).floor()` is 10. A zero divisor raises ZeroDivisionError for ints and floats, where Rust panics for ints and gives an infinity or NaN for floats. Ints never overflow in Python, but `i64::MIN / -1` and `i64::MIN % -1` panic in Rust: use `checked_div` for the first and `wrapping_rem` for the second, whose answer is 0.
+- **Hash iteration order** (High): Set and map iteration order comes from the source language's hash function. A port cannot reproduce it: sort before output, or make the order part of the contract.
+- **Concurrency** (Medium): Threads, goroutines and locks need a design in Rust (channels, Send/Sync), not a line-by-line translation; keep concurrency in the caller where possible.
+- **Clock and random numbers** (Low): Results that depend on the time or on random numbers differ on every run, so a plain recording cannot pin them down. Record with `record --pin-clock` (TS/JS with the napi bridge, Python): `Date.now()`, `new Date()` and `Math.random` (`time.time`, `datetime.now` and `random`) then return fixed values during record, diff and gate, and the port reads the same ones from `src/port/pinned.rs` (`now_ms()`, `random()`, a documented mulberry32). Or pass the time and the seed in as parameters.
+- **State outside the arguments (globals, environment)** (Medium): A function that reads or changes a module, package or global variable, or reads the environment, does not depend on its arguments alone: a port owns a second copy of the variable (other code of the source module no longer sees its changes) and a recording holds this machine's value. `bridge` keeps such an export in the source language; port it together with the state, or pass the state in as a parameter.

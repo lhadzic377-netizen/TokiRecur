@@ -1,0 +1,1 @@
+{"object":"list","data":[{"id":"fixture-qwen","object":"model",[..],"owned_by":"tokirecur","max_model_len":1024,"context_length":1024,"max_tokens":1024,"meta":{"n_ctx":1024}}]}
