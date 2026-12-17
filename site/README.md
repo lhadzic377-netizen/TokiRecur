@@ -1,8 +1,8 @@
 # The Toki Recur website
 
-The public site is a static build. There is no server, no database and no
-tracking: `dist/site/` is exactly what gets served, and it is rebuilt from
-`site/` on every deploy.
+The public site is static HTML, CSS, and JavaScript, with no site framework
+or database. `dist/site/` is what gets served, and it is rebuilt from `site/`
+on every deploy.
 
 ## Layout
 
@@ -60,6 +60,8 @@ The build:
   being deployed to (`--site-url`, default `https://tokirecur.com`);
 - emits hostname-aware `WebSite` data on the homepage; docs breadcrumbs
   and section links are part of the HTML and work without JavaScript;
+- inserts the deferred Talvess script into each HTML head for
+  `https://tokirecur.com` builds only;
 - fails when an internal link or asset reference does not resolve;
 - writes `sitemap.xml` and `robots.txt`.
 
@@ -118,7 +120,5 @@ candidate stylesheets and their typefaces never reach the server.
 
 ## Deliberately not deployed
 
-- No wishlist counter, no API, no visitor state: the site collects nothing.
-- No analytics of any kind.
-- No third-party requests on page load: the fonts and the images are served
-  from the same machine as the page, and there is no video to embed.
+- No wishlist counter, site API, or site accounts.
+- No third-party fonts, images, or embedded video.

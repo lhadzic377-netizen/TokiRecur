@@ -24,6 +24,10 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 SITE = REPO / "site"
 DIST = REPO / "dist" / "site"
+TALVESS_SCRIPT = (
+    '<script defer src="https://talvess.app/script.js" '
+    'data-website-id="2ca0a8bb-87a8-437b-a588-6b9b7ca4e63c"></script>\n'
+)
 
 PUBLIC_FILES = (
     "index.html",
@@ -245,6 +249,9 @@ def rewrite_html(mapping: dict[str, str], site_url: str) -> None:
                 "url": canonical,
             }).replace("<", "\\u003c")
             text = text.replace("</head>", f'<script type="application/ld+json">{website}</script>\n</head>', 1)
+
+        if base == "https://tokirecur.com":
+            text = text.replace("</head>", TALVESS_SCRIPT + "</head>", 1)
 
         path.write_text(text, encoding="utf-8")
 
