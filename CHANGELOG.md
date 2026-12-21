@@ -14,6 +14,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   because it ships no Linux ROCm binary.
 
 ### Fixed
+- Make per-user install and reinstall update both `toki` and `tokirecur`
+  launchers and the verified backend. Retain previous versions and roll back
+  partial publication failures instead of leaving a stale command or backend.
 - Read mixed-modality vision projector metadata, report when a model is
   text-only, and include the upstream build requirement in recovery hints.
 - Count every split GGUF shard in model reporting and refuse to present an

@@ -125,13 +125,33 @@ jobs:
           TOKI_BIN_DIR: ${{ runner.temp }}/toki path
           TOKI_STATE_DIR: ${{ runner.temp }}/toki state
         run: |
+          old="$RUNNER_TEMP/tokirecur old launchers"
+          mkdir -p "$old" "$TOKI_BIN_DIR"
+          printf '#!/bin/sh\necho "toki, version 0.0.0"\n' > "$old/toki"
+          cp "$old/toki" "$old/tokirecur"
+          chmod +x "$old/toki" "$old/tokirecur"
+          export PATH="$TOKI_BIN_DIR:$PATH"
           bash ./install.sh
-          "$TOKI_BASE/bin/toki" --version
-          before=$(cksum < "$TOKI_BASE/bin/toki")
+          toki_version=$(toki --version)
+          alias_version=$(tokirecur --version)
+          test "$toki_version" != "toki, version 0.0.0"
+          test "$alias_version" != "toki, version 0.0.0"
+          before_toki=$(cksum < "$TOKI_BASE/bin/toki")
+          before_alias=$(cksum < "$TOKI_BASE/bin/tokirecur")
           if PIP_NO_INDEX=1 bash ./install.sh; then exit 1; fi
-          test "$before" = "$(cksum < "$TOKI_BASE/bin/toki")"
+          test "$before_toki" = "$(cksum < "$TOKI_BASE/bin/toki")"
+          test "$before_alias" = "$(cksum < "$TOKI_BASE/bin/tokirecur")"
+          ln -sf "$old/toki" "$TOKI_BIN_DIR/toki"
+          ln -sf "$old/tokirecur" "$TOKI_BIN_DIR/tokirecur"
+          test "$(toki --version)" = "toki, version 0.0.0"
+          test "$(tokirecur --version)" = "toki, version 0.0.0"
           bash ./install.sh
-          "$TOKI_BIN_DIR/toki" --version
+          test "$before_toki" != "$(cksum < "$TOKI_BASE/bin/toki")"
+          test "$before_alias" != "$(cksum < "$TOKI_BASE/bin/tokirecur")"
+          test "$(command -v toki)" = "$TOKI_BIN_DIR/toki"
+          test "$(command -v tokirecur)" = "$TOKI_BIN_DIR/tokirecur"
+          toki --version
+          tokirecur --version
       - name: Fresh install and reinstall (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -140,21 +160,56 @@ jobs:
           TOKI_BASE: ${{ runner.temp }}\toki base
           TOKI_STATE_DIR: ${{ runner.temp }}\toki state
         run: |
+          $bin = Join-Path $env:TOKI_BASE 'bin'
+          $toki = Join-Path $bin 'toki.cmd'
+          $alias = Join-Path $bin 'tokirecur.cmd'
+          $old = Join-Path $env:RUNNER_TEMP 'tokirecur old launchers'
+          New-Item -ItemType Directory -Force -Path $old | Out-Null
+          @('@echo off', 'echo toki, version 0.0.0') |
+            Set-Content -LiteralPath (Join-Path $old 'toki.cmd') -Encoding ascii
+          Copy-Item -LiteralPath (Join-Path $old 'toki.cmd') -Destination (Join-Path $old 'tokirecur.cmd')
+          $env:Path = "$bin;$env:Path"
+          function Test-CurrentCommand {
+            param([string]$Name, [string]$Expected)
+            $command = Get-Command $Name -ErrorAction Stop
+            if ($command.Source -ne $Expected) {
+              throw "$Name resolves to $($command.Source), not $Expected"
+            }
+            $output = & $Name --version
+            if ($LASTEXITCODE -ne 0 -or "$output" -eq 'toki, version 0.0.0') {
+              throw "$Name did not run the newly installed wrapper: $output"
+            }
+          }
           & .\install.ps1
-          $toki = Join-Path $env:TOKI_BASE 'bin\toki.cmd'
-          & $toki --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Test-CurrentCommand 'toki' $toki
+          Test-CurrentCommand 'tokirecur' $alias
           $before = (Get-FileHash -LiteralPath $toki).Hash
+          $beforeAlias = (Get-FileHash -LiteralPath $alias).Hash
           $env:PIP_NO_INDEX = '1'
           $failed = $false
           try { & .\install.ps1 } catch { $failed = $true } finally { Remove-Item Env:PIP_NO_INDEX }
-          if (-not $failed -or (Get-FileHash -LiteralPath $toki).Hash -ne $before) {
-            throw 'Failed update did not preserve the launcher'
+          if (-not $failed -or (Get-FileHash -LiteralPath $toki).Hash -ne $before -or
+              (Get-FileHash -LiteralPath $alias).Hash -ne $beforeAlias) {
+            throw 'Failed update did not preserve both launchers'
+          }
+          Copy-Item -LiteralPath (Join-Path $old 'toki.cmd') -Destination $toki -Force
+          Copy-Item -LiteralPath (Join-Path $old 'tokirecur.cmd') -Destination $alias -Force
+          $staleToki = & toki --version
+          $staleAlias = & tokirecur --version
+          if ("$staleToki" -ne 'toki, version 0.0.0' -or
+              "$staleAlias" -ne 'toki, version 0.0.0') {
+            throw 'Could not establish the stale-launcher starting state'
           }
           & .\install.bat
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $toki --version
-          exit $LASTEXITCODE
+          if ((Get-FileHash -LiteralPath $toki).Hash -eq $before -or
+              (Get-FileHash -LiteralPath $alias).Hash -eq $beforeAlias) {
+            throw 'Successful reinstall did not replace both wrappers'
+          }
+          Test-CurrentCommand 'toki' $toki
+          Test-CurrentCommand 'tokirecur' $alias
+          exit 0
 
   installer-managed:
     name: Managed installer (${{ matrix.os }})

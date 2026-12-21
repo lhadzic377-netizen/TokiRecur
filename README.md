@@ -33,7 +33,9 @@ curl -fsSL https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/s
 irm https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/install.ps1 | iex
 ```
 
-The installers track `main` by default and install the `toki` CLI and a compatible `llama-server` for your user. They don't download model weights, install Torch, start services, or change agent configs. If `toki` isn't on PATH, use the executable path printed by the installer.
+The installers track `main` by default and install or update `toki`, `tokirecur`, and a compatible `llama-server` for your user. Rerunning the same command replaces stale launchers and, unless `TOKI_SKIP_LLAMA=1` is set, updates the backend after verifying the new versions. Previous launchers and backends are saved by default under `~/.local/state/tokirecur/legacy-launchers/` and `~/.local/state/tokirecur/backups/`.
+
+They don't download model weights, install Torch, start services, or change agent configs or the model registry. If `toki` isn't on PATH, use the executable path printed by the installer. Open a new terminal after updating so the shell picks up the new command path.
 
 [Install guide](https://tokirecur.com/docs/install) · [Release downloads](https://github.com/lhadzic377-netizen/TokiRecur/releases) · [Windows x64 offline bundle instructions](scripts/windows/README-WINDOWS.md)
 
