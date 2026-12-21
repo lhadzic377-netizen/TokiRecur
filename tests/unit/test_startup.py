@@ -2,10 +2,12 @@
 effective-context single source of truth."""
 
 
+from dataclasses import replace
+
 import pytest
 
 from tokirecur import ctl
-from tokirecur.ggufmeta import GgufMeta
+from tokirecur.ggufmeta import GgufMemoryMeta, GgufMeta
 
 
 @pytest.fixture
@@ -29,6 +31,57 @@ def _spec(tmp_path, name="9b", ctx=200000, parallel=2):
         "kv": "f16", "model_id": "qwen3.5-9b", "source": "pulled",
     }
     return ctl.ModelSpec(raw=raw, **raw)
+
+
+def _nemo_meta(heads=None, *, nextn=0, n_layer=None):
+    if heads is None:
+        heads = (
+            0, 0, 0, 1, 0, 0, 0, 1, 0, 0,
+            0, 0, 1, 0, 0, 0, 0, 1, 0, 0,
+            0, 0, 1, 0, 0, 0, 0, 1, 0, 0,
+            0, 0, 1, 0, 0, 0, 0, 1, 0, 0,
+        )
+    return GgufMeta(
+        n_embd=3072,
+        n_layer=len(heads) if n_layer is None else n_layer,
+        n_head=16,
+        context_length=1048576,
+        architecture="nemochonk",
+        memory=GgufMemoryMeta(
+            head_count_kv=tuple(heads),
+            key_length=256,
+            value_length=256,
+            indexer_head_count=4,
+            indexer_key_length=128,
+            indexer_top_k=2048,
+            ssm_conv_kernel=4,
+            ssm_group_count=24,
+            ssm_state_size=128,
+            ssm_time_step_rank=24,
+            ssm_inner_size=1536,
+            nextn_predict_layers=nextn,
+        ),
+    )
+
+
+def _muse_meta(pattern=None):
+    if pattern is None:
+        pattern = tuple(index % 4 != 3 for index in range(52))
+    return GgufMeta(
+        n_embd=6656,
+        n_layer=len(pattern),
+        n_head=32,
+        n_head_kv=2,
+        context_length=1048576,
+        architecture="muse-glimmer",
+        memory=GgufMemoryMeta(
+            head_count_kv=2,
+            key_length=128,
+            value_length=128,
+            sliding_window=2048,
+            sliding_window_pattern=tuple(pattern),
+        ),
+    )
 
 
 # ── _kv_bytes_per_token / _clamp_ctx ────────────────────────────────
@@ -132,6 +185,179 @@ def test_fit_plan_noop_zero_budget(env, monkeypatch):
     # planner leaves the spec config alone (never a lying cap).
     assert ctl._fit_plan(spec, avail_gb=16.0, weight_gb=14.0) == (
         spec.ctx_size, spec.kv, spec.parallel)
+
+
+def test_nemochonk_layout_matches_attention_indexer_and_recurrent_state(env, monkeypatch):
+    spec = _spec(env, ctx=100000, parallel=2)
+    monkeypatch.setattr(ctl, "read_gguf_meta", lambda p: _nemo_meta())
+    layout = ctl._cache_layout(spec)
+    assert layout is not None
+    # The real GGUF has 8 one-KV-head attention layers and 32 recurrent
+    # layers. Each attention layer also has a K-only indexer cache.
+    assert layout.full_bytes_per_token == 8 * (256 + 256 + 128) * 2.0
+    q = 24 * 128
+    conv = (4 - 1) * (q + 3 * (q + 1536))
+    state = 128 * 128 * 24
+    assert layout.fixed_bytes == 32 * 2 * (conv + state) * 4.0
+    assert layout.bytes_at(100000) == 1_137_639_424.0
+
+
+@pytest.mark.parametrize(
+    "meta,match",
+    [
+        (_nemo_meta(n_layer=41), "matching block_count"),
+        (_nemo_meta(nextn=1), "trunk-only"),
+        (
+            replace(
+                _nemo_meta(),
+                memory=replace(_nemo_meta().memory, ssm_state_size=None),
+            ),
+            "ssm.state_size",
+        ),
+    ],
+)
+def test_nemochonk_rejects_layouts_it_cannot_measure(env, monkeypatch, meta, match):
+    spec = _spec(env)
+    monkeypatch.setattr(ctl, "read_gguf_meta", lambda p: meta)
+    with pytest.raises(RuntimeError, match=match):
+        ctl._cache_layout(spec)
+
+
+def test_nemochonk_draft_rollback_is_refused_instead_of_undercounted(env, monkeypatch):
+    from types import SimpleNamespace
+
+    spec = _spec(env)
+    monkeypatch.setattr(ctl, "read_gguf_meta", lambda p: _nemo_meta())
+    monkeypatch.setattr(
+        ctl, "active_mode", lambda s: SimpleNamespace(kind=ctl.KIND_DRAFT),
+    )
+    with pytest.raises(RuntimeError, match="speculative decoding"):
+        ctl._cache_layout(spec)
+
+
+def test_nemochonk_ram_gate_uses_the_exact_configured_cache(env, monkeypatch):
+    spec = _spec(env, ctx=100000, parallel=2)
+    monkeypatch.setattr(ctl, "read_gguf_meta", lambda p: _nemo_meta())
+    monkeypatch.setattr(ctl, "_model_weight_gb", lambda s: 59.053)
+    monkeypatch.setattr(ctl, "_available_gb", lambda: 51.39)
+    with pytest.raises(RuntimeError, match="cache/state"):
+        ctl._check_ram(spec)
+    expected = 59.053 * 1.2 + 4.0 + 1_137_639_424.0 / 1e9
+    assert ctl._estimate_need(spec) == pytest.approx(expected)
+
+
+def test_muse_layout_charges_full_layers_and_padded_swa_cells(env, monkeypatch):
+    spec = _spec(env, ctx=407700, parallel=2)
+    monkeypatch.setattr(
+        ctl, "read_gguf_meta",
+        lambda p: _muse_meta((True, True, True, False)),
+    )
+    layout = ctl._cache_layout(spec)
+    assert layout is not None
+    assert layout.full_bytes_per_token == (128 + 128) * 2 * 2.0
+    assert layout.swa_bytes_per_cell == 3 * (128 + 128) * 2 * 2.0
+    # 2 slots * 2048 + 512 ubatch = 4608 cells (already 256-aligned).
+    assert layout.bytes_at(407700) == 1024 * 407700 + 3072 * 4608
+    # A short context still pays the upstream 256-cell padding minimum.
+    assert layout.bytes_at(100) == 1024 * 100 + 3072 * 256
+
+
+def test_muse_swa_layout_honors_slot_and_ubatch_overrides(env, monkeypatch):
+    spec = _spec(env, ctx=10000, parallel=2)
+    spec.extra_args = ["-ub", "1024"]
+    monkeypatch.setattr(
+        ctl, "read_gguf_meta",
+        lambda p: _muse_meta((True, True, True, False)),
+    )
+    two_slots = ctl._cache_layout(spec, parallel=2)
+    one_slot = ctl._cache_layout(spec, parallel=1)
+    assert two_slots.bytes_at(10000) == 1024 * 10000 + 3072 * 5120
+    assert one_slot.bytes_at(10000) == 1024 * 10000 + 3072 * 3072
+
+
+def test_muse_real_layout_keeps_f16_and_reports_total_need(env, monkeypatch):
+    spec = _spec(env, ctx=407700, parallel=2)
+    monkeypatch.setattr(ctl, "read_gguf_meta", lambda p: _muse_meta())
+    monkeypatch.setattr(ctl, "_model_weight_gb", lambda s: 17.351)
+    assert ctl._fit_plan(spec, avail_gb=51.39, weight_gb=17.351) == (
+        407700, "f16", 2,
+    )
+    layout = ctl._cache_layout(spec)
+    expected = 17.351 * 1.2 + 4.0 + layout.bytes_at(407700) / 1e9
+    assert ctl._estimate_need(spec) == pytest.approx(expected)
+
+
+def test_zero_kv_heads_never_produce_a_zero_cost_plan(env, monkeypatch):
+    spec = _spec(env)
+    monkeypatch.setattr(ctl, "read_gguf_meta", lambda p: GgufMeta(
+        n_embd=4096, n_layer=32, n_head=16, n_head_kv=0,
+    ))
+    with pytest.raises(RuntimeError, match="must be positive"):
+        ctl._cache_layout(spec)
+
+
+def test_explicit_launch_pins_stay_exact_for_the_ram_gate(env, monkeypatch):
+    spec = _spec(env, ctx=200000, parallel=2)
+    spec.extra_args = [
+        "-c", "8192", "--parallel", "1",
+        "--cache-type-k", "q8_0", "--cache-type-v", "q8_0",
+    ]
+    assert ctl._fit_plan(spec, avail_gb=1.0, weight_gb=999.0) == (
+        8192, "q8_0", 1,
+    )
+    monkeypatch.setenv("TOKI_CTX_SIZE", "4096")
+    assert ctl._fit_plan(spec, avail_gb=1.0, weight_gb=999.0) == (
+        4096, "q8_0", 1,
+    )
+
+
+def test_zero_toki_context_override_remains_ignored(env, monkeypatch):
+    spec = _spec(env)
+    monkeypatch.setenv("TOKI_CTX_SIZE", "0")
+    assert ctl._launch_overrides(spec) is None
+
+
+def test_mixed_kv_override_is_refused_before_launch(env):
+    spec = _spec(env)
+    spec.extra_args = ["--cache-type-k", "q8_0", "--cache-type-v", "f16"]
+    with pytest.raises(RuntimeError, match="mixed K/V cache types"):
+        ctl._fit_plan(spec)
+
+
+def test_ram_failure_precedes_argument_side_effects_and_spawn(env, monkeypatch):
+    spec = _spec(env)
+    mmproj = env / "mmproj.gguf"
+    mmproj.write_bytes(b"projector")
+    spec.mmproj = str(mmproj)
+    monkeypatch.setattr(ctl, "warn_other_models", lambda s: None)
+    monkeypatch.setattr(ctl, "llama_reachable", lambda s: False)
+    monkeypatch.setattr(
+        ctl, "_fit_plan", lambda s: (s.ctx_size, s.kv, s.parallel),
+    )
+    monkeypatch.setattr(ctl, "_estimate_need", lambda *a, **k: 999.0)
+    monkeypatch.setattr(ctl, "_available_gb", lambda: 1.0)
+    called = []
+    monkeypatch.setattr(
+        ctl, "_llama_args", lambda *a, **k: called.append("args") or [],
+    )
+    monkeypatch.setattr(
+        ctl.subprocess, "Popen", lambda *a, **k: called.append("popen"),
+    )
+    with pytest.raises(RuntimeError, match="not enough free RAM"):
+        ctl.start_model(spec)
+    assert called == []
+    assert not (spec.state_dir() / "no_vision.txt").exists()
+
+
+def test_final_arguments_must_match_the_ram_checked_plan(env):
+    spec = _spec(env)
+    args = [
+        "llama-server", "-c", "4096", "--parallel", "2",
+        "--cache-type-k", "q8_0", "--cache-type-v", "q8_0",
+        "-c", "8192",
+    ]
+    with pytest.raises(RuntimeError, match="final context argument"):
+        ctl._validate_launch_plan_args(spec, args, 4096, "q8_0", 2)
 
 
 def test_effective_ctx_falls_back_to_plan(env, monkeypatch):

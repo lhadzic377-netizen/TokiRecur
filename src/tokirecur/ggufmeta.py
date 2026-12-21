@@ -1,19 +1,17 @@
 """Minimal dependency-free GGUF header reader.
 
-Extracts just enough metadata to size the KV cache: embedding
-dimension, block count, and the attention head counts (needed for the
-exact llama.cpp KV math: ``head_dim = n_embd / n_heads``, KV per token
-per layer = ``head_dim * n_head_kv * 2 * kv_bytes``). Reads only the
-metadata key-value section — never the tensor data — so it is fast
-even for multi-GB files. Returns ``None`` fields for anything
-unreadable so callers can fall back gracefully.
+Extracts the attention, sliding-window, indexer, and recurrent-state
+metadata needed for cache sizing and backend compatibility checks. Reads
+only the metadata key-value section, never tensor data, so it stays fast
+for multi-GB files. Per-layer arrays remain arrays; unreadable scalar
+fields return ``None`` for callers that intentionally support a fallback.
 """
 
 from __future__ import annotations
 
 import os
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -79,6 +77,34 @@ class GgufRope:
 
 
 @dataclass(frozen=True)
+class GgufMemoryMeta:
+    """Attention and recurrent-state dimensions used by the fit planner.
+
+    Hybrid GGUFs cannot be represented by one scalar head count. Keep the
+    per-layer values and explicit head dimensions instead of coercing them
+    into a plausible but incorrect uniform-attention layout.
+    """
+
+    head_count_kv: int | tuple[int, ...] | None = None
+    key_length: int | None = None
+    value_length: int | None = None
+    swa_key_length: int | None = None
+    swa_value_length: int | None = None
+    sliding_window: int | None = None
+    sliding_window_pattern: tuple[bool, ...] | None = None
+    indexer_head_count: int | None = None
+    indexer_key_length: int | None = None
+    indexer_top_k: int | None = None
+    ssm_conv_kernel: int | None = None
+    ssm_group_count: int | None = None
+    ssm_state_size: int | None = None
+    ssm_time_step_rank: int | None = None
+    ssm_inner_size: int | None = None
+    nextn_predict_layers: int = 0
+    invalid_keys: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class GgufMeta:
     n_embd: int | None = None
     n_layer: int | None = None
@@ -91,12 +117,18 @@ class GgufMeta:
     #: predates the architecture's upstream merge refuses the file with
     #: "unknown model architecture", so the name is worth carrying.
     architecture: str | None = None
-    #: ``clip.projector_type`` — the multimodal projector's kind
-    #: ("glm5next", "bailing_qwen3_vit", "qwen2vl", ...). The projector
+    #: ``clip.projector_type`` or its ``clip.vision.projector_type``
+    #: fallback — the vision projector's kind ("glm5next",
+    #: "bailing_qwen3_vit", "qwen2vl", ...). The projector
     #: lives in llama.cpp's mtmd, not in llama, so a build that predates
     #: the type dies with "unknown projector type" and takes the whole
     #: model down with it.
     projector_type: str | None = None
+    #: Additional layout metadata. Excluded from equality so existing
+    #: callers comparing the original scalar fields keep their behavior.
+    memory: GgufMemoryMeta = field(
+        default_factory=GgufMemoryMeta, compare=False,
+    )
 
     @property
     def complete(self) -> bool:
@@ -203,6 +235,21 @@ _META_SUFFIXES = (
     ".block_count",
     ".attention.head_count",
     ".attention.head_count_kv",
+    ".attention.key_length",
+    ".attention.value_length",
+    ".attention.key_length_swa",
+    ".attention.value_length_swa",
+    ".attention.sliding_window",
+    ".attention.sliding_window_pattern",
+    ".attention.indexer.head_count",
+    ".attention.indexer.key_length",
+    ".attention.indexer.top_k",
+    ".ssm.conv_kernel",
+    ".ssm.group_count",
+    ".ssm.state_size",
+    ".ssm.time_step_rank",
+    ".ssm.inner_size",
+    ".nextn_predict_layers",
     ".context_length",
     ".max_position_embeddings",
     # The vision projector's kind. A build that does not know it refuses
@@ -223,6 +270,31 @@ _META_SUFFIXES = (
 )
 
 
+#: Memory suffix -> (GgufMemoryMeta field, value shape). Invalid values are
+#: retained as errors so a planner never mistakes them for missing metadata
+#: and silently launches with an unexamined context.
+_MEMORY_KEY_FIELDS: dict[str, tuple[str, str]] = {
+    "attention.head_count_kv": ("head_count_kv", "int_or_array"),
+    "attention.key_length": ("key_length", "int"),
+    "attention.value_length": ("value_length", "int"),
+    "attention.key_length_swa": ("swa_key_length", "int"),
+    "attention.value_length_swa": ("swa_value_length", "int"),
+    "attention.sliding_window": ("sliding_window", "int"),
+    "attention.sliding_window_pattern": (
+        "sliding_window_pattern", "bool_array",
+    ),
+    "attention.indexer.head_count": ("indexer_head_count", "int"),
+    "attention.indexer.key_length": ("indexer_key_length", "int"),
+    "attention.indexer.top_k": ("indexer_top_k", "int"),
+    "ssm.conv_kernel": ("ssm_conv_kernel", "int"),
+    "ssm.group_count": ("ssm_group_count", "int"),
+    "ssm.state_size": ("ssm_state_size", "int"),
+    "ssm.time_step_rank": ("ssm_time_step_rank", "int"),
+    "ssm.inner_size": ("ssm_inner_size", "int"),
+    "nextn_predict_layers": ("nextn_predict_layers", "int"),
+}
+
+
 #: GGUF rope keys -> the GgufRope field they fill. The GGUF names them
 #: after llama.cpp's own key list (src/llama-arch.cpp), so a model
 #: converted from a YaRN-trained one carries the factor and the trained
@@ -237,6 +309,27 @@ _ROPE_KEYS: dict[str, str] = {
     "rope.scaling.yarn_beta_fast": "beta_fast",
     "rope.scaling.yarn_beta_slow": "beta_slow",
 }
+
+
+def _memory_value(value: object, kind: str) -> tuple[bool, object]:
+    """Validate one memory field without truncating arrays to scalars."""
+    is_int = isinstance(value, int) and not isinstance(value, bool)
+    if kind == "int":
+        return is_int, value if is_int else None
+    if kind == "int_or_array":
+        if is_int:
+            return True, value
+        if (isinstance(value, list) and value
+                and all(isinstance(v, int) and not isinstance(v, bool)
+                        for v in value)):
+            return True, tuple(value)
+        return False, None
+    if kind == "bool_array":
+        if (isinstance(value, list) and value
+                and all(isinstance(v, bool) for v in value)):
+            return True, tuple(value)
+        return False, None
+    return False, None
 
 
 def _read_gguf_meta(path: Path | str) -> GgufMeta:
@@ -258,11 +351,15 @@ def _read_gguf_meta(path: Path | str) -> GgufMeta:
                 if key == "general.architecture":
                     value = _read_value(fh, vtype)
                     arch = str(value) if isinstance(value, str) else None
-                elif key == "clip.projector_type":
+                elif key in (
+                    "clip.projector_type", "clip.vision.projector_type",
+                ):
                     value = _read_value(fh, vtype)
-                    projector_type = (
-                        str(value) if isinstance(value, str) else None
-                    )
+                    if isinstance(value, str):
+                        # mtmd prefers the legacy key and uses the
+                        # modality-specific key only when it is absent.
+                        if key == "clip.projector_type" or projector_type is None:
+                            projector_type = value
                 elif key.endswith(_META_SUFFIXES):
                     value = _read_value(fh, vtype)
                     meta[key] = value
@@ -272,7 +369,8 @@ def _read_gguf_meta(path: Path | str) -> GgufMeta:
             # `llama.*`, `qwen35.*`); fall back to `llama.*` when the
             # architecture key is missing.
             prefixes = [f"{arch}."] if arch else []
-            prefixes.append("llama.")
+            if "llama." not in prefixes:
+                prefixes.append("llama.")
             n_embd = n_layer = n_head = n_head_kv = context_length = None
             rope: dict[str, Any] = {}
             for pref in prefixes:
@@ -298,8 +396,18 @@ def _read_gguf_meta(path: Path | str) -> GgufMeta:
                         v = meta.get(f"{pref}{key}")
                         if v is not None:
                             rope[name] = v
-                if n_embd is not None and n_layer is not None:
-                    break
+            memory_fields: dict[str, Any] = {}
+            invalid_memory_keys: list[str] = []
+            for pref in prefixes:
+                for suffix, (name, kind) in _MEMORY_KEY_FIELDS.items():
+                    key = f"{pref}{suffix}"
+                    if key not in meta:
+                        continue
+                    valid, parsed = _memory_value(meta[key], kind)
+                    if not valid:
+                        invalid_memory_keys.append(key)
+                    elif name not in memory_fields:
+                        memory_fields[name] = parsed
             return GgufMeta(
                 n_embd, n_layer, n_head, n_head_kv, context_length,
                 GgufRope(
@@ -337,6 +445,10 @@ def _read_gguf_meta(path: Path | str) -> GgufMeta:
                 ),
                 architecture=arch,
                 projector_type=projector_type,
+                memory=GgufMemoryMeta(
+                    **memory_fields,
+                    invalid_keys=tuple(invalid_memory_keys),
+                ),
             )
     except (OSError, struct.error, UnicodeDecodeError, ValueError,
             MemoryError, OverflowError):

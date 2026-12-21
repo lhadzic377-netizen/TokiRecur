@@ -2,7 +2,7 @@ FROM rocm/pytorch:latest
 
 ARG HIP_ARCH=gfx1151
 ARG UMA=ON
-ARG LLAMA_CPP_TAG=b13435
+ARG LLAMA_CPP_TAG=b13565
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential cmake git libcurl4-openssl-dev \

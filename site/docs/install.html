@@ -121,9 +121,15 @@ toki model install-llama</code></pre>
     <h2 id="llama-server">Fetch the llama-server binary</h2>
     <pre tabindex="0"><code>toki model install-llama
 toki model install-llama --backend rocm
-toki model install-llama --tag b13435
+toki model install-llama --tag b13565
 toki model install-llama --name qwen3-4b</code></pre>
-    <p>These are alternatives: auto-select the build, request a backend, pin a release, or point an existing registry entry at the installed binary. Release assets depend on OS, architecture, and tag. <code>toki doctor</code> reports the available GPU, detected build, and stack health.</p>
+    <p>These are alternatives: auto-select the build, request a backend, pin a release, or point an existing registry entry at the installed binary. Automatic selection requires <code>b13565</code> or newer; an explicit older tag is only for legacy models. Release assets depend on OS, architecture, and tag. <code>toki doctor</code> reports the available GPU, detected build, and stack health.</p>
+    <p><strong>New hybrid model requirement:</strong> NemoChonk needs llama.cpp PR #35028 and the Muse Glimmer 1.5 projector needs PR #35153. Use <code>b13565</code> or newer; older pins such as <code>b13435</code> and <code>b13468</code> do not contain both. NemoChonk text needs no projector, but image input also needs the separate BF16 projector linked from its <a href="https://huggingface.co/AtomicChat/NemoChonk-Nano-95B-A7B-GGUF">model card</a>.</p>
+    <p><strong>Linux ROCm:</strong> <code>b13565</code> has no Linux ROCm binary asset, and the newer compatible releases inspected for this guide do not either. Automatic installation stops rather than substituting an older ROCm build. Build the pinned tag against the ROCm version installed on your device, then install that local build. Replace <code>gfxXXXX</code> with the target reported by <code>toki doctor</code>. ROCm 10 binary packages will not load on a ROCm 7 host.</p>
+    <pre tabindex="0"><code>git clone --depth 1 --branch b13565 https://github.com/ggml-org/llama.cpp.git "$HOME/llama.cpp-b13565"
+cmake -S "$HOME/llama.cpp-b13565" -B "$HOME/llama.cpp-b13565/build" -DGGML_HIP=ON -DAMDGPU_TARGETS=gfxXXXX -DLLAMA_USE_PREBUILT_UI=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build "$HOME/llama.cpp-b13565/build" --target llama-server -j 8
+LLAMA_CPP_BLD="$HOME/llama.cpp-b13565/build" toki model install-llama --tag b13565 --backend rocm --name &lt;model&gt;</code></pre>
 
     <h2 id="platforms">Platforms and backends</h2>
     <ul>

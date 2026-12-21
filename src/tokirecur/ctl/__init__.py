@@ -29,7 +29,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, cast
 
 import click
 import httpx
@@ -69,7 +69,7 @@ from ..draft import (
     dspine_adapter_hint,
     looks_like_dspine_adapter,
 )
-from ..ggufmeta import GgufRope, read_gguf_meta
+from ..ggufmeta import GgufMeta, GgufRope, read_gguf_meta
 from ..ggufsplit import expected_part_names
 from ..model_hub import (
     artifact_path,
@@ -650,13 +650,17 @@ def _ensure_registry() -> Path:
     return DEFAULT_REGISTRY
 
 
-def _estimate_need(spec: ModelSpec) -> float:
-    """Rough resident footprint (GB): weights + KV + workspace headroom.
+def _estimate_need(spec: ModelSpec, ctx: int | None = None,
+                   kv: str | None = None,
+                   parallel: int | None = None) -> float:
+    """Resident footprint in GB for one exact launch configuration.
 
-    Image stacks count every weight they load — the denoiser plus its VAE
-    and text encoder — because the launch gate (_check_ram) must refuse
-    honestly when the full pipeline will not fit, not just the GGUF.
+    Weights keep the existing 20% + 4 GB workspace allowance. Base cache
+    and recurrent state are calculated from the GGUF layout; adapters are
+    added separately. Image stacks count every weight they load.
     """
+    ctx = spec.ctx_size if ctx is None else ctx
+    slots = getattr(spec, "parallel", 1) if parallel is None else parallel
     weight_gb = _model_weight_gb(spec)
     extra = 0.0
     if _spec_is_image(spec):
@@ -667,7 +671,10 @@ def _estimate_need(spec: ModelSpec) -> float:
             except OSError:
                 pass
     need = (weight_gb + extra) * 1.2 + 4.0
-    need += attached_vram_gb(spec, spec.ctx_size, getattr(spec, "parallel", 1))
+    cache_bytes = _cache_memory_bytes(spec, ctx, kv_type=kv, parallel=slots)
+    if cache_bytes is not None:
+        need += cache_bytes / 1e9
+    need += attached_vram_gb(spec, ctx, slots)
     return need
 
 
@@ -751,37 +758,365 @@ def _available_gb() -> float:
     return float("inf")
 
 
-_KV_BYTES_PER_ELEM = {"f16": 2.0, "q8_0": 1.0625, "q4_0": 0.5625,
-                      "q4_1": 0.6875, "q5_0": 0.6875, "q5_1": 0.8125}
+_KV_BYTES_PER_ELEM = {
+    "f16": 2.0, "bf16": 2.0, "q8_0": 1.0625, "q4_0": 0.5625,
+    "q4_1": 0.6875, "q5_0": 0.6875, "q5_1": 0.8125,
+}
 _CTX_FLOOR = 512
+_SWA_ALIGNMENT = 256
 
 
-def _kv_bytes_per_token(spec: ModelSpec, kv_type: str | None = None,
-                        parallel: int | None = None) -> float | None:
-    """llama.cpp KV cache bytes per token across all layers.
+@dataclass(frozen=True)
+class _CacheLayout:
+    """Cache bytes as a function of context, matching llama.cpp's layout."""
 
-    Exact math: per layer, k+v each hold ``head_dim * n_head_kv``
-    values, with ``head_dim = n_embd / n_head``. Requires the model's
-    GGUF metadata; ``None`` when unreadable (caller skips clamping).
+    full_bytes_per_token: float
+    fixed_bytes: float = 0.0
+    swa_bytes_per_cell: float = 0.0
+    swa_window: int = 0
+    ubatch: int = 0
+    parallel: int = 1
+    swa_full: bool = False
 
-    Modern llama.cpp treats ``-c`` as the *total* context: with the
-    unified KV cache (``-kvu``, which Toki always passes) every slot
-    can use the full window against one shared ``n_ctx``-cell pool, so
-    per-token cost does not scale with ``parallel``. The ``kv_type`` /
-    ``parallel`` overrides exist for the fit planner to evaluate
-    alternatives; ``parallel`` only gates ``None`` metadata fallbacks
-    and no longer multiplies the estimate.
-    """
+    def bytes_at(self, ctx: int) -> float:
+        ctx = max(0, int(ctx))
+        total = self.full_bytes_per_token * ctx + self.fixed_bytes
+        if self.swa_bytes_per_cell:
+            if self.swa_full:
+                cells = ctx
+            else:
+                # llama_kv_cache_iswa pads the independent SWA cache to
+                # 256 cells. With unified KV its window is per slot.
+                cells = min(
+                    ctx,
+                    self.swa_window * max(1, self.parallel) + self.ubatch,
+                )
+                cells = (
+                    (cells + _SWA_ALIGNMENT - 1) // _SWA_ALIGNMENT
+                ) * _SWA_ALIGNMENT
+            total += self.swa_bytes_per_cell * cells
+        return total
+
+
+def _layout_error(spec: ModelSpec, meta: GgufMeta, detail: str) -> RuntimeError:
+    arch = meta.architecture or "unknown"
+    return RuntimeError(
+        f"{spec.name}: cannot size the '{arch}' memory layout safely: {detail}. "
+        "Re-pull the complete GGUF (including every split shard), or choose a "
+        "supported model layout; no llama-server process was started"
+    )
+
+
+def _extra_arg_value(spec: ModelSpec, flags: tuple[str, ...]) -> str | None:
+    """The last value for any of ``flags`` in registry ``extra_args``."""
+    value: str | None = None
+    args = list(getattr(spec, "extra_args", None) or [])
+    for index, arg in enumerate(args):
+        for flag in flags:
+            if arg == flag:
+                value = args[index + 1] if index + 1 < len(args) else ""
+            elif arg.startswith(flag + "="):
+                value = arg.split("=", 1)[1]
+    return value
+
+
+def _slot_count(spec: ModelSpec, parallel: int | None) -> int:
+    slots = getattr(spec, "parallel", 1) if parallel is None else parallel
+    if not isinstance(slots, int) or slots < 1:
+        raise RuntimeError(f"{spec.name}: parallel must be at least 1, got {slots!r}")
+    return slots
+
+
+def _head_dimensions(meta: GgufMeta, *, swa: bool = False) -> tuple[int, int] | None:
+    memory = meta.memory
+    if swa:
+        key = memory.swa_key_length
+        value = memory.swa_value_length
+        if key is None:
+            key = memory.key_length
+        if value is None:
+            value = memory.value_length
+    else:
+        key = memory.key_length
+        value = memory.value_length
+    if key is None and meta.n_embd and meta.n_head:
+        key = meta.n_embd // meta.n_head
+    if value is None and meta.n_embd and meta.n_head:
+        value = meta.n_embd // meta.n_head
+    if (not isinstance(key, int) or not isinstance(value, int)
+            or key <= 0 or value <= 0):
+        return None
+    return key, value
+
+
+def _swa_batch(spec: ModelSpec, meta: GgufMeta) -> tuple[int, bool]:
+    try:
+        batch = int(_extra_arg_value(spec, ("-b", "--batch-size")) or 2048)
+        ubatch = int(_extra_arg_value(spec, ("-ub", "--ubatch-size")) or 512)
+    except ValueError as exc:
+        raise _layout_error(spec, meta, "invalid batch/ubatch override") from exc
+    ubatch = min(batch, ubatch)
+    if batch <= 0 or ubatch <= 0:
+        raise _layout_error(spec, meta, "batch and ubatch must be positive")
+    env_full = os.environ.get("LLAMA_ARG_SWA_FULL", "").strip().lower()
+    swa_full = (
+        "--swa-full" in (getattr(spec, "extra_args", None) or [])
+        or env_full in ("1", "true", "yes", "on")
+    )
+    return ubatch, swa_full
+
+
+def _nemochonk_layout(
+    spec: ModelSpec, meta: GgufMeta, kv_bytes: float, slots: int,
+) -> _CacheLayout:
+    """NemoChonk attention + indexer KV and fixed FP32 recurrent state."""
+    memory = meta.memory
+    mode = active_mode(spec)
+    if mode is not None and mode.kind == KIND_DRAFT:
+        raise _layout_error(
+            spec, meta,
+            "speculative decoding enables recurrent rollback snapshots that "
+            "need a separate replay-memory plan; disable the draft for this model",
+        )
+    if memory.nextn_predict_layers:
+        raise _layout_error(
+            spec, meta,
+            "MTP/NextN layers need a separate draft-memory plan; use a "
+            "trunk-only GGUF (nextn_predict_layers=0)",
+        )
+    heads = memory.head_count_kv
+    if (not isinstance(heads, tuple) or not isinstance(meta.n_layer, int)
+            or meta.n_layer <= 0 or len(heads) != meta.n_layer):
+        raise _layout_error(
+            spec, meta,
+            "attention.head_count_kv must be a per-layer array matching block_count",
+        )
+    attention = [count for count in heads if count > 0]
+    recurrent = [count for count in heads if count == 0]
+    if not attention or not recurrent or any(count != 1 for count in attention):
+        raise _layout_error(
+            spec, meta,
+            "expected both recurrent layers and one-KV-head attention layers",
+        )
+    dimensions = _head_dimensions(meta)
+    if dimensions is None or dimensions[0] != dimensions[1]:
+        raise _layout_error(
+            spec, meta, "positive, equal attention key/value lengths are required",
+        )
+    required = {
+        "attention.indexer.head_count": memory.indexer_head_count,
+        "attention.indexer.key_length": memory.indexer_key_length,
+        "attention.indexer.top_k": memory.indexer_top_k,
+        "ssm.conv_kernel": memory.ssm_conv_kernel,
+        "ssm.group_count": memory.ssm_group_count,
+        "ssm.state_size": memory.ssm_state_size,
+        "ssm.time_step_rank": memory.ssm_time_step_rank,
+        "ssm.inner_size": memory.ssm_inner_size,
+    }
+    missing = [key for key, value in required.items()
+               if not isinstance(value, int) or value <= 0]
+    if missing:
+        raise _layout_error(spec, meta, "missing/invalid " + ", ".join(missing))
+    state_size = cast(int, memory.ssm_state_size)
+    group_count = cast(int, memory.ssm_group_count)
+    time_step_rank = cast(int, memory.ssm_time_step_rank)
+    conv_kernel = cast(int, memory.ssm_conv_kernel)
+    inner_size = cast(int, memory.ssm_inner_size)
+    indexer_key_length = cast(int, memory.indexer_key_length)
+    if (state_size != 128 or time_step_rank != group_count
+            or not 0 < group_count <= 256 or conv_kernel < 2):
+        raise _layout_error(spec, meta, "unsupported NemoChonk SSM dimensions")
+
+    key, value = dimensions
+    # Every attention layer has one KV head. NemoChonk also keeps a
+    # single-head, K-only indexer cache on those same layers.
+    full = len(attention) * (key + value + indexer_key_length) * kv_bytes
+    q = group_count * state_size
+    householder = 3  # Fixed by upstream's NemoChonk loader, not GGUF metadata.
+    conv = (conv_kernel - 1) * (q + householder * (q + inner_size))
+    state = state_size * state_size * group_count
+    # Recurrent R/S tensors are FP32 and allocated once per sequence,
+    # independently of the attention KV precision and context length.
+    fixed = len(recurrent) * slots * (conv + state) * 4.0
+    return _CacheLayout(full, fixed_bytes=fixed, parallel=slots)
+
+
+def _swa_layout(
+    spec: ModelSpec, meta: GgufMeta, kv_bytes: float, slots: int,
+) -> _CacheLayout:
+    """Independent full and sliding-window caches (llama_kv_cache_iswa)."""
+    memory = meta.memory
+    pattern = memory.sliding_window_pattern
+    if memory.nextn_predict_layers:
+        raise _layout_error(spec, meta, "MTP/NextN SWA layouts are not supported")
+    if (not isinstance(meta.n_layer, int) or not pattern
+            or len(pattern) != meta.n_layer):
+        raise _layout_error(
+            spec, meta,
+            "attention.sliding_window_pattern must match block_count",
+        )
+    if not isinstance(memory.sliding_window, int) or memory.sliding_window <= 0:
+        raise _layout_error(spec, meta, "a positive attention.sliding_window is required")
+    heads = memory.head_count_kv
+    if heads is None:
+        heads = meta.n_head_kv
+    if not isinstance(heads, int) or heads <= 0:
+        raise _layout_error(spec, meta, "a positive scalar attention.head_count_kv is required")
+    full_dims = _head_dimensions(meta)
+    swa_dims = _head_dimensions(meta, swa=True)
+    if full_dims is None or swa_dims is None:
+        raise _layout_error(spec, meta, "positive attention key/value lengths are required")
+    if full_dims != swa_dims:
+        raise _layout_error(
+            spec, meta,
+            "different full/SWA head dimensions need a separate padded-V plan",
+        )
+    full_layers = pattern.count(False)
+    swa_layers = pattern.count(True)
+    if not swa_layers:
+        raise _layout_error(spec, meta, "the sliding-window pattern has no SWA layers")
+    ubatch, swa_full = _swa_batch(spec, meta)
+    width = (full_dims[0] + full_dims[1]) * heads * kv_bytes
+    return _CacheLayout(
+        full_layers * width,
+        swa_bytes_per_cell=swa_layers * width,
+        swa_window=memory.sliding_window,
+        ubatch=ubatch,
+        parallel=slots,
+        swa_full=swa_full,
+    )
+
+
+def _cache_layout(spec: ModelSpec, kv_type: str | None = None,
+                  parallel: int | None = None) -> _CacheLayout | None:
     gguf = getattr(spec, "gguf", None)
     if not gguf:
         return None
     meta = read_gguf_meta(gguf)
-    if not meta.complete or meta.n_head == 0:
-        return None
-    head_dim = meta.n_embd / meta.n_head
+    if meta.memory.invalid_keys:
+        raise _layout_error(
+            spec, meta, "invalid metadata: " + ", ".join(meta.memory.invalid_keys),
+        )
+    slots = _slot_count(spec, parallel)
     kv_bytes = _KV_BYTES_PER_ELEM.get(kv_type or spec.kv, 2.0)
-    per_layer = head_dim * meta.n_head_kv * 2.0 * kv_bytes
-    return per_layer * meta.n_layer
+    arch = meta.architecture or ""
+    if arch == "nemochonk":
+        return _nemochonk_layout(spec, meta, kv_bytes, slots)
+    memory = meta.memory
+    if (arch == "muse-glimmer" or memory.sliding_window is not None
+            or memory.sliding_window_pattern is not None):
+        return _swa_layout(spec, meta, kv_bytes, slots)
+    if (not meta.complete or not meta.n_head
+            or not isinstance(meta.n_layer, int) or meta.n_layer <= 0):
+        return None
+    heads = memory.head_count_kv
+    if heads is None:
+        heads = meta.n_head_kv
+    if not isinstance(heads, int):
+        # Other per-layer hybrids retain the old fail-open behavior. The
+        # two layouts above are strict rather than guessing their state.
+        return None
+    if heads <= 0:
+        raise _layout_error(spec, meta, "attention.head_count_kv must be positive")
+    dimensions = _head_dimensions(meta)
+    if dimensions is None:
+        if memory.key_length is not None or memory.value_length is not None:
+            raise _layout_error(spec, meta, "invalid attention key/value lengths")
+        return None
+    width = (dimensions[0] + dimensions[1]) * heads * kv_bytes
+    return _CacheLayout(width * meta.n_layer, parallel=slots)
+
+
+def _cache_memory_bytes(spec: ModelSpec, ctx: int,
+                        kv_type: str | None = None,
+                        parallel: int | None = None) -> float | None:
+    layout = _cache_layout(spec, kv_type=kv_type, parallel=parallel)
+    return layout.bytes_at(ctx) if layout is not None else None
+
+
+def _kv_bytes_per_token(spec: ModelSpec, kv_type: str | None = None,
+                        parallel: int | None = None) -> float | None:
+    """Full-context attention bytes per token, excluding fixed/SWA state.
+
+    Use :meth:`_CacheLayout.bytes_at` for a total launch estimate. This
+    compatibility helper is exact for uniform full-attention models and
+    reports only the full-context portion for hybrid layouts.
+    """
+    layout = _cache_layout(spec, kv_type=kv_type, parallel=parallel)
+    return layout.full_bytes_per_token if layout is not None else None
+
+
+def _fit_context(layout: _CacheLayout, cap: int, budget_bytes: float) -> int:
+    """Largest context whose complete cache allocation fits the budget."""
+    cap = max(0, int(cap))
+    if layout.bytes_at(cap) <= budget_bytes:
+        return cap
+    low, high = 0, cap
+    while low < high:
+        middle = (low + high + 1) // 2
+        if layout.bytes_at(middle) <= budget_bytes:
+            low = middle
+        else:
+            high = middle - 1
+    # The caller's RAM gate refuses when even this floor is unaffordable.
+    return max(_CTX_FLOOR, low)
+
+
+def _planned_context(
+    layout: _CacheLayout | None, legacy_per_token: float | None,
+    cap: int, budget_gb: float,
+) -> int:
+    """Use total hybrid layout math, or the established uniform-KV seam."""
+    if layout is not None and (layout.fixed_bytes or layout.swa_bytes_per_cell):
+        return _fit_context(layout, cap, budget_gb * 1e9)
+    if legacy_per_token is not None:
+        if legacy_per_token <= 0:
+            raise RuntimeError("KV bytes per token must be positive")
+        if budget_gb <= 0:
+            return _CTX_FLOOR
+        return max(
+            _CTX_FLOOR,
+            min(cap, int(budget_gb * 1e9 / legacy_per_token)),
+        )
+    if layout is not None:
+        return _fit_context(layout, cap, budget_gb * 1e9)
+    raise RuntimeError("no measurable KV layout is available")
+
+
+def _launch_overrides(spec: ModelSpec) -> tuple[int, str, int] | None:
+    """Explicit final-argument pins, which must be checked rather than fit."""
+    ctx_raw = _extra_arg_value(spec, ("-c", "--ctx-size"))
+    parallel_raw = _extra_arg_value(spec, ("-np", "--parallel"))
+    env_ctx = os.environ.get("TOKI_CTX_SIZE", "")
+    if env_ctx:
+        try:
+            parsed_ctx = int(env_ctx)
+            if parsed_ctx != 0:  # the launch path has always ignored zero
+                ctx_raw = str(parsed_ctx)
+        except ValueError:
+            pass
+    key = _extra_arg_value(spec, ("-ctk", "--cache-type-k"))
+    value = _extra_arg_value(spec, ("-ctv", "--cache-type-v"))
+    if ctx_raw is None and parallel_raw is None and key is None and value is None:
+        return None
+    if (key is None) != (value is None):
+        raise RuntimeError(
+            f"{spec.name}: set both --cache-type-k and --cache-type-v, or remove "
+            "the override so the RAM planner can choose one KV precision"
+        )
+    if key is not None and key != value:
+        raise RuntimeError(
+            f"{spec.name}: mixed K/V cache types ({key}/{value}) are not supported "
+            "by the memory planner; use the same type for both"
+        )
+    try:
+        ctx = int(ctx_raw) if ctx_raw is not None else spec.ctx_size
+        parallel = int(parallel_raw) if parallel_raw is not None else spec.parallel
+    except ValueError as exc:
+        raise RuntimeError(f"{spec.name}: invalid context/parallel override") from exc
+    if ctx <= 0 or parallel <= 0:
+        raise RuntimeError(f"{spec.name}: context and parallel overrides must be positive")
+    return ctx, key or spec.kv, parallel
 
 
 def _gguf_context_length(spec: ModelSpec) -> int | None:
@@ -922,6 +1257,27 @@ def _model_max_ctx(spec: ModelSpec) -> int | None:
     return _model_window(spec)
 
 
+def _model_disk_bytes(first: Path) -> int:
+    """Bytes in the model's own GGUF file or complete split weight set.
+
+    Projectors, adapters and other companion files are deliberately not
+    included. Every expected shard must exist; a partial download is not a
+    usable weight set for either display or launch memory planning.
+    """
+    from ..ggufsplit import read_split_info
+
+    info = read_split_info(first)
+    if info is None or info.count <= 1:
+        return first.stat().st_size
+    total = 0
+    for name in expected_part_names(first, info):
+        part = Path(name)
+        if not part.exists():
+            raise FileNotFoundError(f"missing split part: {part}")
+        total += part.stat().st_size
+    return total
+
+
 def _model_weight_gb(spec: ModelSpec) -> float:
     """The model's weights on disk, in GB.
 
@@ -935,19 +1291,14 @@ def _model_weight_gb(spec: ModelSpec) -> float:
         first = resolve_gguf_path(spec)
     except (AttributeError, FileNotFoundError, OSError):
         return 0.0
-    total = 0
     try:
-        from ..ggufsplit import expected_part_names, read_split_info
-
-        info = read_split_info(first)
-        if info is not None and info.count > 1:
-            for name in expected_part_names(first, info):
-                part = Path(name)
-                if part.exists():
-                    total += part.stat().st_size
-        else:
-            total = first.stat().st_size
-    except (AttributeError, FileNotFoundError, OSError):
+        total = _model_disk_bytes(first)
+    except FileNotFoundError as exc:
+        raise RuntimeError(
+            f"{spec.name}: model weights are incomplete: {exc}. "
+            "Re-pull the model with every split shard, then retry"
+        ) from exc
+    except (AttributeError, OSError):
         return 0.0
     # A lazily-read tensor is not resident: llama.cpp reads its rows
     # from disk on demand, so it must not count against the RAM the
@@ -1006,26 +1357,17 @@ def _model_needs_lazy_load(spec: ModelSpec) -> bool:
 
 def _clamp_ctx(spec: ModelSpec, avail_gb: float | None = None,
                weight_gb: float | None = None) -> int:
-    """Largest context (>= ``_CTX_FLOOR``) whose KV cache fits in RAM.
-
-    Uses the same headroom budget as ``_estimate_need``: weights * 1.2
-    + 4 GB. Also caps at the model's own max context (a 350M model is
-    never going to use 200k even when RAM would allow). When the GGUF
-    metadata is unavailable (or the machine's RAM can't be measured)
-    the configured ``ctx_size`` is returned untouched and llama-server's
-    own auto-reduction applies.
-
-    The KV estimate covers the full ``n_ctx`` pool (unified KV cache,
-    ``-kvu``), so the configured window is kept whenever the measured
-    RAM holds it — the window only scales down when RAM genuinely
-    can't fit the model plus the full-window KV cache.
-    """
+    """Largest context whose complete cache/state allocation fits RAM."""
+    overrides = _launch_overrides(spec)
+    if overrides is not None:
+        return overrides[0]
     cap = spec.ctx_size
     model_max = _model_max_ctx(spec)
     if model_max:
         cap = min(cap, model_max)
-    kv_per_token = _kv_bytes_per_token(spec)
-    if kv_per_token is None:
+    layout = _cache_layout(spec)
+    legacy_per_token = _kv_bytes_per_token(spec)
+    if layout is None and legacy_per_token is None:
         return cap
     if avail_gb is None:
         avail_gb = _available_gb()
@@ -1035,24 +1377,10 @@ def _clamp_ctx(spec: ModelSpec, avail_gb: float | None = None,
         except (AttributeError, FileNotFoundError, OSError):
             weight_gb = 0.0
     budget = avail_gb - weight_gb * 1.2 - 4.0
-    # The active adapter is not free: a drafter brings its weights, its
-    # own KV cache and the target's recurrent-state copies; a LoRA
-    # brings its own file. All of it comes out of this budget.
     budget -= attached_vram_gb(spec, cap, getattr(spec, "parallel", 1))
     if not math.isfinite(budget):
-        # RAM can't be measured (inf) or the measurement is garbage:
-        # keep the configured window and let llama-server's own
-        # auto-reduction apply — a silent shrink, but not a lie.
         return cap
-    if budget <= 0:
-        # Weights + headroom alone don't fit the measured RAM. The old
-        # behavior passed the full ctx to llama.cpp, which then silently
-        # auto-reduced the KV cache to whatever fit — every client was
-        # told a window that never existed. Return the smallest honest
-        # value instead; `_check_ram` raises before launch anyway.
-        return _CTX_FLOOR
-    max_fit = int(budget * 1e9 / kv_per_token)
-    return max(_CTX_FLOOR, min(cap, max_fit))
+    return _planned_context(layout, legacy_per_token, cap, budget)
 
 
 # KV precision ladder for the fit planner: quality order, best first.
@@ -1063,21 +1391,14 @@ def _fit_plan(spec: ModelSpec, avail_gb: float | None = None,
               weight_gb: float | None = None) -> tuple[int, str, int]:
     """The launch config ``(ctx, kv, parallel)`` that best fits RAM.
 
-    Computes the largest context each KV precision can hold under the
-    same budget as ``_clamp_ctx`` (weights * 1.2 + 4 GB headroom,
-    capped at the model's own max ctx) and picks the biggest window.
-    Ties prefer the spec's own kv/parallel (no quality surprise on
-    machines with plenty of RAM), then higher-quality KV.
-
-    Modern llama.cpp is launched with the unified KV cache (``-kvu``),
-    where ``-c`` is the total context shared across all slots — each
-    slot can use the full window against one ``n_ctx``-cell pool. The
-    slot count no longer consumes extra KV memory, so ``parallel`` is
-    kept at the spec's value and only KV precision trades memory for
-    window. On the 16 GB class this is the difference between a
-    ~45k window (f16) and a ~90k+ window (q4_1) for a 9B — the memory
-    is identical, only the advertised window changes.
+    Explicit context/KV/slot pins remain exact and are checked by
+    ``_check_ram`` instead of being silently replaced. Otherwise each KV
+    precision gets the largest context whose full cache/state layout fits.
+    Ties prefer the registry's KV, then higher quality.
     """
+    overrides = _launch_overrides(spec)
+    if overrides is not None:
+        return overrides
     cap = spec.ctx_size
     model_max = _model_max_ctx(spec)
     if model_max:
@@ -1090,24 +1411,25 @@ def _fit_plan(spec: ModelSpec, avail_gb: float | None = None,
         except (AttributeError, FileNotFoundError, OSError):
             weight_gb = 0.0
     budget = avail_gb - weight_gb * 1.2 - 4.0
-    # A drafter has to fit too. Upstream warns about exactly this:
-    # auto-fit leaves no room for the draft, and the server then fails
-    # to allocate and falls back to host copies (or the first image
-    # request crashes). The adapter's weights, its own small KV cache
-    # and the target's per-drafted-token recurrent-state copies all
-    # come out of the same budget.
     budget -= attached_vram_gb(spec, cap, getattr(spec, "parallel", 1))
-    if _kv_bytes_per_token(spec) is None or not math.isfinite(budget) or budget <= 0:
+    layout = _cache_layout(spec)
+    legacy_per_token = _kv_bytes_per_token(spec)
+    if ((layout is None and legacy_per_token is None)
+            or not math.isfinite(budget) or budget <= 0):
         # Unknown metadata/RAM (or weights alone don't fit — `_check_ram`
         # raises before launch): keep the spec's own config untouched.
         return (cap, getattr(spec, "kv", "f16"), getattr(spec, "parallel", 1))
+    slots = getattr(spec, "parallel", 1)
     candidates = []
     for kv in _KV_QUALITY_ORDER:
-        per = _kv_bytes_per_token(spec, kv_type=kv)
-        if per is None:
+        candidate_layout = _cache_layout(spec, kv_type=kv, parallel=slots)
+        legacy_per_token = _kv_bytes_per_token(
+            spec, kv_type=kv, parallel=slots,
+        )
+        if candidate_layout is None and legacy_per_token is None:
             continue
-        ctx = max(_CTX_FLOOR, min(cap, int(budget * 1e9 / per)))
-        candidates.append((ctx, kv, getattr(spec, "parallel", 1)))
+        ctx = _planned_context(candidate_layout, legacy_per_token, cap, budget)
+        candidates.append((ctx, kv, slots))
     return max(
         candidates,
         key=lambda c: (
@@ -1156,16 +1478,21 @@ def _effective_ctx(spec: ModelSpec) -> int:
     return plan_ctx if plan_ctx < spec.ctx_size else spec.ctx_size
 
 
-def _check_ram(spec: ModelSpec) -> None:
-    """Refuse to start when the model cannot fit in available RAM."""
-    need = _estimate_need(spec)
+def _check_ram(spec: ModelSpec, ctx: int | None = None,
+               kv: str | None = None,
+               parallel: int | None = None) -> None:
+    """Refuse when one exact launch configuration cannot fit in RAM."""
+    ctx = spec.ctx_size if ctx is None else ctx
+    kv = spec.kv if kv is None else kv
+    parallel = spec.parallel if parallel is None else parallel
+    need = _estimate_need(spec, ctx=ctx, kv=kv, parallel=parallel)
     avail = _available_gb()
     if avail < need:
         raise RuntimeError(
-            f"not enough free RAM to start '{spec.name}': need ~{need:.0f} GB "
-            f"(model + KV + headroom), only {avail:.0f} GB available. "
-            f"Stop other big-model stacks first (they are stopped automatically, "
-            f"or pass --keep-others only if RAM allows)."
+            f"not enough free RAM to start '{spec.name}': need ~{need:.1f} GB "
+            f"(model + cache/state + headroom at ctx {ctx}, {kv}, "
+            f"{parallel} slots), only {avail:.1f} GB available. Stop other "
+            "big-model stacks first, or lower ctx_size/kv and retry"
         )
 
 
@@ -4087,7 +4414,7 @@ def _unsupported_projector_reason(binary: str, mmproj: str) -> str | None:
     type" and the whole stack is down. The kind is a string in the
     build's mtmd library, so the build can be asked.
     """
-    from ..arch import binary_supports_projector
+    from ..arch import binary_supports_projector, projector_support_hint
     from ..ggufmeta import read_gguf_meta
 
     try:
@@ -4100,7 +4427,8 @@ def _unsupported_projector_reason(binary: str, mmproj: str) -> str | None:
     if binary_supports_projector(binary, kind) is False:
         return (
             f"the installed llama-server does not know the '{kind}' "
-            f"projector - this model runs text-only on this build"
+            f"projector - this model runs text-only on this build; "
+            f"{projector_support_hint(kind)}"
         )
     return None
 
@@ -4152,6 +4480,51 @@ def text_only_reason(spec: ModelSpec) -> str | None:
         return text or None
     except (AttributeError, OSError):
         return None
+
+
+def _final_arg_value(args: list[str], flags: tuple[str, ...]) -> str | None:
+    value: str | None = None
+    for index, arg in enumerate(args):
+        for flag in flags:
+            if arg == flag:
+                value = args[index + 1] if index + 1 < len(args) else ""
+            elif arg.startswith(flag + "="):
+                value = arg.split("=", 1)[1]
+    return value
+
+
+def _validate_launch_plan_args(
+    spec: ModelSpec, args: list[str], ctx: int, kv: str, parallel: int,
+) -> None:
+    """Ensure final last-flag-wins argv is the configuration RAM checked."""
+    for label, expected, flags in (
+        ("context", ctx, ("-c", "--ctx-size")),
+        ("parallel", parallel, ("-np", "--parallel")),
+    ):
+        raw = _final_arg_value(args, flags)
+        if raw is None:
+            continue
+        try:
+            actual: int | str = int(raw)
+        except ValueError:
+            actual = raw
+        if actual != expected:
+            raise RuntimeError(
+                f"{spec.name}: final {label} argument is {actual!r}, but the "
+                f"RAM-checked plan requires {expected!r}. Remove the conflicting "
+                "extra_args/environment override and retry; no server was started"
+            )
+    for label, flags, env_name in (
+        ("K cache type", ("-ctk", "--cache-type-k"), "LLAMA_ARG_CACHE_TYPE_K"),
+        ("V cache type", ("-ctv", "--cache-type-v"), "LLAMA_ARG_CACHE_TYPE_V"),
+    ):
+        actual = _final_arg_value(args, flags) or os.environ.get(env_name, "f16")
+        if actual != kv:
+            raise RuntimeError(
+                f"{spec.name}: final {label} is {actual!r}, but the RAM-checked "
+                f"plan requires {kv!r}. Remove the conflicting extra_args/"
+                "environment override and retry; no server was started"
+            )
 
 
 def _llama_args(spec: ModelSpec, ctx_override: int | None = None,
@@ -4597,7 +4970,7 @@ def _check_arch(spec: ModelSpec) -> None:
     raise RuntimeError(
         f"{spec.name}: the installed llama-server cannot load this model.\n"
         f"  the GGUF asks for the '{arch}' architecture and the build at\n"
-        f"  {binary} does not know it ({arch_support_hint(arch)}).\n"
+        f"  {binary} does not know it ({arch_support_hint(arch or '')}).\n"
         "  fix: install a newer llama.cpp build -\n"
         "       toki model install-llama --tag <newer-tag>\n"
         "    or rebuild it from source: ./scripts/build_llama_cpp.sh"
@@ -4690,17 +5063,11 @@ def start_model(spec: ModelSpec, wait: bool = True) -> None:
         if not spec.gguf or spec.gguf == "llama-server":
             raise FileNotFoundError(f"model file not found: {spec.gguf}")
         resolve_gguf_path(spec)  # raises a one-command hint when missing
-        _check_ram(spec)
         _check_draft(spec)
         _check_arch(spec)
         _check_memt(spec)
         ctx, kv, parallel = _fit_plan(spec)
-        if ctx < spec.ctx_size or kv != spec.kv or parallel != spec.parallel:
-            logger.warning(
-                "%s: launch plan adjusted — ctx %d (spec %d), kv %s (spec %s), "
-                "slots %d (spec %d) so the KV cache fits in RAM",
-                spec.name, ctx, spec.ctx_size, kv, spec.kv, parallel, spec.parallel,
-            )
+        _check_ram(spec, ctx=ctx, kv=kv, parallel=parallel)
         # Fail-fast on GPU/CPU mismatch before any process is spawned.
         # If the registry or TOKI_NGL asks for GPU offload but the
         # installed llama-server is a CPU build, refuse to start —
@@ -4708,6 +5075,13 @@ def start_model(spec: ModelSpec, wait: bool = True) -> None:
         # and produces 0.5–1 t/s on boxes that should hit 40+.
         args = _llama_args(spec, ctx_override=ctx, kv_override=kv,
                            parallel_override=parallel)
+        _validate_launch_plan_args(spec, args, ctx, kv, parallel)
+        if ctx < spec.ctx_size or kv != spec.kv or parallel != spec.parallel:
+            logger.warning(
+                "%s: launch plan adjusted — ctx %d (spec %d), kv %s (spec %s), "
+                "slots %d (spec %d) so the KV cache fits in RAM",
+                spec.name, ctx, spec.ctx_size, kv, spec.kv, parallel, spec.parallel,
+            )
         binary = _resolve_binary(spec)
         _check_gpu_offload_binary_match(
             binary,

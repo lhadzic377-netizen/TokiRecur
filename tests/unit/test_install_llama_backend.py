@@ -222,22 +222,22 @@ def test_pick_asset_b13077_cuda_pairing(os_name, arch, archive, runtime):
     assert _find_cuda_runtime_asset(assets, selected["name"])["name"] == runtime
 
 
-# b13435 ships CUDA 13.5; keep the older fixtures above to check
+# b13565 ships CUDA 13.5; keep the older fixtures above to check
 # explicit installs of earlier binary builds too.
 @pytest.mark.parametrize(
     "os_name,arch,archive,runtime",
     [
-        ("ubuntu", "x64", "llama-b13435-bin-ubuntu-cuda-13.5-x64.tar.gz",
-         "cudart-llama-b13435-bin-ubuntu-cuda-13.5-x64.tar.gz"),
-        ("ubuntu", "arm64", "llama-b13435-bin-ubuntu-cuda-13.5-arm64.tar.gz",
-         "cudart-llama-b13435-bin-ubuntu-cuda-13.5-arm64.tar.gz"),
-        ("windows", "x64", "llama-b13435-bin-win-cuda-13.5-x64.zip",
+        ("ubuntu", "x64", "llama-b13565-bin-ubuntu-cuda-13.5-x64.tar.gz",
+         "cudart-llama-b13565-bin-ubuntu-cuda-13.5-x64.tar.gz"),
+        ("ubuntu", "arm64", "llama-b13565-bin-ubuntu-cuda-13.5-arm64.tar.gz",
+         "cudart-llama-b13565-bin-ubuntu-cuda-13.5-arm64.tar.gz"),
+        ("windows", "x64", "llama-b13565-bin-win-cuda-13.5-x64.zip",
          "cudart-llama-bin-win-cuda-13.5-x64.zip"),
-        ("windows", "arm64", "llama-b13435-bin-win-cuda-13.5-arm64.zip",
+        ("windows", "arm64", "llama-b13565-bin-win-cuda-13.5-arm64.zip",
          "cudart-llama-bin-win-cuda-13.5-arm64.zip"),
     ],
 )
-def test_pick_asset_b13435_cuda_pairing(os_name, arch, archive, runtime):
+def test_pick_asset_b13565_cuda_pairing(os_name, arch, archive, runtime):
     from tokirecur.cli import _find_cuda_runtime_asset
 
     other_arch = "arm64" if arch == "x64" else "x64"
@@ -249,6 +249,36 @@ def test_pick_asset_b13435_cuda_pairing(os_name, arch, archive, runtime):
     assert backend == "cuda"
     assert selected["name"] == archive
     assert _find_cuda_runtime_asset(assets, selected["name"])["name"] == runtime
+
+
+def test_auto_release_uses_the_newest_qualifying_asset():
+    from tokirecur.cli import _select_compatible_release
+
+    releases = [
+        {"tag_name": "b13566", "assets": [{"name": "llama-b13566-bin-ubuntu-rocm-10.0-x64.tar.gz"}]},
+        {"tag_name": "b13565", "assets": [{"name": "llama-b13565-bin-ubuntu-rocm-10.0-x64.tar.gz"}]},
+        {"tag_name": "b13468", "assets": [{"name": "llama-b13468-bin-ubuntu-rocm-10.0-x64.tar.gz"}]},
+    ]
+    selected = _select_compatible_release(releases, [("rocm", "ubuntu-rocm-")])
+    assert selected is not None
+    assert selected["tag_name"] == "b13566"
+
+
+def test_auto_release_refuses_an_older_rocm_only_asset():
+    from tokirecur.cli import (
+        _no_compatible_release_error,
+        _select_compatible_release,
+    )
+
+    releases = [
+        {"tag_name": "b13565", "assets": [{"name": "llama-b13565-bin-ubuntu-x64.tar.gz"}]},
+        {"tag_name": "b13468", "assets": [{"name": "llama-b13468-bin-ubuntu-rocm-10.0-x64.tar.gz"}]},
+    ]
+    assert _select_compatible_release(releases, [("rocm", "ubuntu-rocm-")]) is None
+    message = str(_no_compatible_release_error("ubuntu", "x64", "rocm"))
+    assert "b13565 or newer" in message
+    assert "LLAMA_CPP_BLD" in message
+    assert "older --tag" in message
 
 
 def test_fallback_patterns_are_vendor_compatible():

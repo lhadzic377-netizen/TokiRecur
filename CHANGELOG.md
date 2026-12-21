@@ -7,9 +7,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
-- Build the ROCm container with upstream llama.cpp `b13435`, the newest
-  continuous build with binary assets. The binary installer still selects
-  the newest compatible build by default.
+- Build the ROCm container with upstream llama.cpp `b13565`, whose source
+  includes both NemoChonk and the Muse Glimmer 1.5 projector. Automatic
+  binary installs require `b13565` or newer instead of silently falling
+  back to an older asset; Linux ROCm users need a source build at this tag
+  because it ships no Linux ROCm binary.
+
+### Fixed
+- Read mixed-modality vision projector metadata, report when a model is
+  text-only, and include the upstream build requirement in recovery hints.
+- Count every split GGUF shard in model reporting and refuse to present an
+  incomplete split as installed.
+- Plan NemoChonk attention/indexer/recurrent state and Muse Glimmer's mixed
+  full/sliding-window caches from their GGUF metadata. Check the exact
+  context, KV precision, slot count, and final argument overrides before
+  starting a server.
 
 ## [0.5.0] - 2026-12-17
 

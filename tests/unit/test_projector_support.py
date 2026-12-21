@@ -43,13 +43,16 @@ def _gguf_bytes(kv: dict[str, object]) -> bytes:
     return bytes(out)
 
 
-def _write_mmproj(tmp_path, kind: str = "glm5next"):
+def _write_mmproj(
+    tmp_path, kind: str = "glm5next", key: str = "clip.projector_type",
+):
     p = tmp_path / "mmproj-F16.gguf"
-    p.write_bytes(_gguf_bytes({
+    metadata = {
         "general.architecture": "clip",
         "general.type": "mmproj",
-        "clip.projector_type": kind,
-    }))
+    }
+    metadata[key] = kind
+    p.write_bytes(_gguf_bytes(metadata))
     return p
 
 
@@ -72,6 +75,33 @@ def test_the_projector_kind_is_read_from_the_mmproj(tmp_path):
 
     p = _write_mmproj(tmp_path, "bailing_qwen3_vit")
     assert read_gguf_meta(p).projector_type == "bailing_qwen3_vit"
+
+
+def test_the_mixed_modality_vision_projector_key_is_read(tmp_path):
+    from tokirecur.ggufmeta import read_gguf_meta
+
+    p = _write_mmproj(
+        tmp_path, "muse-glimmer-1.5", key="clip.vision.projector_type",
+    )
+    assert read_gguf_meta(p).projector_type == "muse-glimmer-1.5"
+
+
+def test_the_legacy_projector_key_wins_in_either_order(tmp_path):
+    from tokirecur.ggufmeta import read_gguf_meta
+
+    for index, items in enumerate((
+        (("clip.vision.projector_type", "muse-glimmer-1.5"),
+         ("clip.projector_type", "legacy-v1")),
+        (("clip.projector_type", "legacy-v1"),
+         ("clip.vision.projector_type", "muse-glimmer-1.5")),
+    )):
+        p = tmp_path / f"mmproj-{index}.gguf"
+        p.write_bytes(_gguf_bytes({
+            "general.architecture": "clip",
+            "general.type": "mmproj",
+            **dict(items),
+        }))
+        assert read_gguf_meta(p).projector_type == "legacy-v1"
 
 
 def test_a_model_without_a_projector_kind_reads_as_none(tmp_path):
@@ -139,6 +169,58 @@ def test_the_projector_is_kept_when_the_build_knows_it(tmp_path):
     args = ctl._llama_args(spec, ctx_override=1024)
     assert "--mmproj" in args
     assert args[args.index("--mmproj") + 1] == str(mmproj)
+
+
+def test_the_unsupported_projector_reason_names_the_required_build(tmp_path):
+    mmproj = _write_mmproj(
+        tmp_path, "muse-glimmer-1.5", key="clip.vision.projector_type",
+    )
+    binary = _fake_build(tmp_path, ("muse-glimmer",))
+    reason = ctl._unsupported_projector_reason(str(binary), str(mmproj))
+    assert reason is not None
+    assert "text-only" in reason
+    assert "muse-glimmer-1.5" in reason
+    assert "#35153" in reason
+    assert "b13565" in reason
+    assert "Linux ROCm" in reason
+
+
+def test_json_reports_text_only_without_blocking_the_text_model(tmp_path):
+    from tokirecur.cli import _model_json_row
+
+    mmproj = _write_mmproj(
+        tmp_path, "muse-glimmer-1.5", key="clip.vision.projector_type",
+    )
+    binary = _fake_build(tmp_path, ("muse-glimmer",))
+    row = _model_json_row(_spec(tmp_path, mmproj, binary), None)
+    assert row["supported"] is True
+    assert row["vision"] is False
+    assert row["mmproj_present"] is True
+    assert "#35153" in row["support_reason"]
+    assert "b13565" in row["support_reason"]
+
+
+def test_json_keeps_vision_when_the_build_knows_the_projector(tmp_path):
+    from tokirecur.cli import _model_json_row
+
+    mmproj = _write_mmproj(
+        tmp_path, "muse-glimmer-1.5", key="clip.vision.projector_type",
+    )
+    binary = _fake_build(tmp_path, ("muse-glimmer-1.5",))
+    row = _model_json_row(_spec(tmp_path, mmproj, binary), None)
+    assert row["supported"] is True
+    assert row["vision"] is True
+    assert row["support_reason"] is None
+
+
+def test_json_preserves_the_missing_projector_warning(tmp_path):
+    from tokirecur.cli import _model_json_row
+
+    binary = _fake_build(tmp_path, ("muse-glimmer-1.5",))
+    missing = tmp_path / "missing-mmproj.gguf"
+    row = _model_json_row(_spec(tmp_path, missing, binary), None)
+    assert row["vision"] is True
+    assert row["mmproj_present"] is False
 
 
 # ── and the doctor explains it ───────────────────────────────────────

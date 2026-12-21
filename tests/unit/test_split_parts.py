@@ -177,3 +177,31 @@ def test_weight_gb_counts_every_part_of_the_split(tmp_path):
     assert weight > (56 << 20) / 1e9
     # The whole split, not the first shard alone.
     assert weight > 0.05
+
+
+def test_json_size_counts_every_split_shard(tmp_path):
+    from tokirecur.cli import _model_json_row
+
+    first = tmp_path / "M-00001-of-00003.gguf"
+    parts = [first]
+    _write_part(first, count=3, index=0, size=8 << 20)
+    for index, size in ((1, 32 << 20), (2, 16 << 20)):
+        part = tmp_path / f"M-{index + 1:05d}-of-00003.gguf"
+        _write_part(part, count=3, index=index, size=size)
+        parts.append(part)
+    row = _model_json_row(_spec(first, "split"), None)
+    expected = round(sum(part.stat().st_size for part in parts) / 1e9, 1)
+    assert row["size_gb"] == expected == 0.1
+    assert row["size_gb"] != round(first.stat().st_size / 1e9, 1)
+
+
+def test_json_size_is_null_when_a_split_shard_is_missing(tmp_path):
+    from tokirecur.cli import _model_json_row
+
+    first = tmp_path / "M-00001-of-00003.gguf"
+    _write_part(first, count=3, index=0, size=8 << 20)
+    _write_part(tmp_path / "M-00002-of-00003.gguf", count=3, index=1, size=32 << 20)
+    row = _model_json_row(_spec(first, "split"), None)
+    assert row["size_gb"] is None
+    with pytest.raises(RuntimeError, match="weights are incomplete"):
+        _model_weight_gb(_spec(first, "split"))

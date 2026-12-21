@@ -27,6 +27,17 @@ ARCH_HINTS: dict[str, str] = {
     "inkling2_loop": (
         "llama.cpp PR #32694 (Inkling 2 Mini, merged 2026-11-20)"
     ),
+    "nemochonk": (
+        "llama.cpp PR #35028 (merged 2026-12-17); use b13565 or newer. "
+        "b13565 has no Linux ROCm binary asset, so build that tag from source there"
+    ),
+}
+
+PROJECTOR_HINTS: dict[str, str] = {
+    "muse-glimmer-1.5": (
+        "llama.cpp PR #35153 (merged 2026-12-18); use b13565 or newer. "
+        "b13565 has no Linux ROCm binary asset, so build that tag from source there"
+    ),
 }
 
 
@@ -192,3 +203,11 @@ def arch_support_hint(arch: str) -> str:
     if hint:
         return f"this architecture needs {hint}"
     return "this architecture needs a newer llama.cpp build"
+
+
+def projector_support_hint(projector_type: str) -> str:
+    """Actionable recovery for a projector the installed mtmd lacks."""
+    hint = PROJECTOR_HINTS.get(projector_type)
+    if hint:
+        return f"this projector needs {hint}"
+    return "this projector needs a newer llama.cpp build with mtmd support"

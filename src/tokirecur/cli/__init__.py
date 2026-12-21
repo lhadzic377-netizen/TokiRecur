@@ -1378,19 +1378,29 @@ def _model_json_row(s, active_name: str | None) -> dict:
     size_gb: float | None = None
     gguf_path: Path | None = None
     try:
-        from ..ctl import resolve_gguf_path
+        from ..ctl import _model_disk_bytes, resolve_gguf_path
         gguf_path = resolve_gguf_path(s)
-        st_size = gguf_path.stat().st_size
+        # Disk weights only: every split shard, but no projector/adapters
+        # and no resident-lazy-tensor adjustment. An incomplete split is
+        # not an installed model and therefore has no positive size.
+        st_size = _model_disk_bytes(gguf_path)
         if st_size >= 1_000_000:
             size_gb = round(st_size / 1e9, 1)
     except Exception:
         pass
     kind = _model_kind(s)
     supported = True
+    reasons: list[str] = []
+    mmproj = getattr(s, "mmproj", "") or ""
+    vision = bool(mmproj)
     if kind in ("chat", "vision", "decider") and gguf_path is not None:
         try:
-            from ..arch import binary_supports_arch, binary_supports_memt
-            from ..ctl import _resolve_binary
+            from ..arch import (
+                arch_support_hint,
+                binary_supports_arch,
+                binary_supports_memt,
+            )
+            from ..ctl import _resolve_binary, vision_status
             from ..ggufmeta import read_gguf_meta
             from ..memt import has_memt_weights
 
@@ -1398,12 +1408,28 @@ def _model_json_row(s, active_name: str | None) -> dict:
             arch = read_gguf_meta(gguf_path).architecture
             if binary_supports_arch(binary, arch) is False:
                 supported = False
+                reasons.append(
+                    f"the installed llama-server does not know the '{arch}' "
+                    f"architecture; {arch_support_hint(arch or '')}"
+                )
             elif has_memt_weights(gguf_path) and binary_supports_memt(binary) is False:
                 supported = False
+                reasons.append(
+                    "the model has MemT weights but the installed llama-server "
+                    "cannot load them; build the memt-native-memory branch"
+                )
+            state, reason = vision_status(s)
+            if state == "text-only":
+                # The base model remains usable, but every existing desktop
+                # client must stop treating it as an image-capable stack.
+                vision = False
+                if reason:
+                    reasons.append(reason)
         except Exception:
             pass
     elif kind == "adapter":
         supported = False
+        reasons.append("adapter weights attach to a target model; they cannot be served alone")
     return {
         "name": s.name,
         "label": s.label,
@@ -1414,12 +1440,11 @@ def _model_json_row(s, active_name: str | None) -> dict:
         "kv": s.kv,
         "kind": kind,
         "size_gb": size_gb,
-        "vision": bool(getattr(s, "mmproj", "")),
-        "mmproj_present": bool(
-            getattr(s, "mmproj", "") and Path(s.mmproj).exists()
-        ),
+        "vision": vision,
+        "mmproj_present": bool(mmproj and Path(mmproj).exists()),
         "active": s.name == active_name,
         "supported": supported,
+        "support_reason": "; ".join(reasons) or None,
     }
 
 
@@ -1431,7 +1456,7 @@ def list_models(as_json: bool) -> None:
     """List the models in the registry."""
     import json as _json
 
-    from ..ctl import load_registry, read_active, rope_note
+    from ..ctl import load_registry, read_active, rope_note, vision_status
     if as_json:
         # A flat, stable shape: enough to find a stack and talk to it, and
         # deliberately no secrets (the auth token is read from the auth file
@@ -1444,6 +1469,7 @@ def list_models(as_json: bool) -> None:
         return
     for spec in load_registry():
         flags = []
+        note = None
         if spec.always_on:
             flags.append("always on")
         if spec.boot:
@@ -1451,13 +1477,19 @@ def list_models(as_json: bool) -> None:
         if spec.mmproj:
             # Loud, because the failure without it is silence: a vision model
             # with no projector answers every image as though it were blank.
-            flags.append("vision" if Path(spec.mmproj).exists() else "VISION, projector missing")
+            if not Path(spec.mmproj).exists():
+                flags.append("VISION, projector missing")
+            else:
+                state, note = vision_status(spec)
+                flags.append("TEXT-ONLY, projector unsupported" if state == "text-only" else "vision")
         extra = f" ({', '.join(flags)})" if flags else ""
         click.echo(f"  {spec.name.ljust(8)} {spec.label}{extra}")
         rope = rope_note(spec)
         rope_text = f"  ·  {rope}" if rope else ""
         click.echo(f"            llama :{spec.llama_port}  daemon :{spec.daemon_port}  "
                    f"ctx {spec.ctx_size}  kv {spec.kv}{rope_text}  -> {spec.gguf}")
+        if note:
+            click.echo(f"            {note}")
 
 
 @model.command("status")
@@ -2625,6 +2657,38 @@ def _pick_asset(
     return asset, backend
 
 
+MINIMUM_LLAMA_CPP_TAG = "b13565"
+_MINIMUM_LLAMA_CPP_BUILD = 13565
+
+
+def _llama_build_number(tag: str) -> int:
+    match = re.fullmatch(r"b(\d+)", tag or "")
+    return int(match.group(1)) if match else -1
+
+
+def _select_compatible_release(
+    releases: list[dict], patterns: list[tuple[str, str]],
+) -> dict | None:
+    """Newest asset meeting TokiRecur's minimum model-runtime floor."""
+    for release in releases:
+        if _llama_build_number(release.get("tag_name", "")) < _MINIMUM_LLAMA_CPP_BUILD:
+            continue
+        if _pick_asset(release.get("assets") or [], patterns)[0]:
+            return release
+    return None
+
+
+def _no_compatible_release_error(os_name: str, arch: str, backend: str) -> RuntimeError:
+    return RuntimeError(
+        f"no llama.cpp release {MINIMUM_LLAMA_CPP_TAG} or newer carries an "
+        f"asset for {os_name}/{arch} backend '{backend}'. Automatic installs "
+        "require that floor for NemoChonk and Muse Glimmer 1.5. Build "
+        f"{MINIMUM_LLAMA_CPP_TAG} from source and set LLAMA_CPP_BLD to its "
+        "build directory, or explicitly select an older --tag only for legacy "
+        "models; see the install guide's 'Fetch the llama-server binary' section"
+    )
+
+
 def _find_local_llama_server() -> str | None:
     """Return the absolute path of a locally-built llama-server, or
     None when none is on disk.
@@ -3352,8 +3416,8 @@ def _version_banner(stdout: str, stderr: str) -> str:
 
 @model.command("install-llama")
 @click.option("--tag", default=None,
-              help="llama.cpp binary build tag to install, e.g. b13435 "
-                   "(default: newest with a matching asset).")
+              help="llama.cpp binary build tag to install, e.g. b13565 "
+                   "(default: newest b13565+ with a matching asset).")
 @click.option("--to", "dest", default=None,
               help="Install directory (default: the toki state bin dir).")
 @click.option("--name", default=None,
@@ -3382,8 +3446,12 @@ def install_llama(tag: str | None, dest: str | None, name: str | None,
     """Download the llama-server binary for this OS/arch and GPU backend.
 
     Fetches the matching llama.cpp release asset (CUDA, ROCm, Vulkan,
-    SYCL, OpenVINO, Metal or CPU; x86_64 and aarch64 both supported),
-    extracts llama-server and its sidecar libraries into the toki state
+    SYCL, OpenVINO, Metal or CPU; x86_64 and aarch64 both supported).
+    Automatic selection requires b13565 or newer so NemoChonk and Muse
+    Glimmer 1.5 are supported; an explicit older --tag remains available
+    for legacy models. If no qualifying asset exists, build that tag from
+    source instead of accepting a silent downgrade. It extracts
+    llama-server and its sidecar libraries into the toki state
     bin dir, self-checks the binary, and optionally rewrites a registry
     model's ``binary`` (plus the ROCm env block) to point at it.
 
@@ -3715,10 +3783,8 @@ def _install_llama(tag: str | None, dest: str | None, name: str | None,
             if "assets" not in release:
                 raise RuntimeError(f"release lookup failed: {release.get('message')}")
         else:
-            # llama.cpp auto-publishes releases continuously and
-            # occasionally ships a tag with zero assets for a few
-            # minutes; walk newest -> oldest and use the first release
-            # that carries an asset for our OS/arch/backend.
+            # Walk newest -> oldest, but never below the runtime floor:
+            # an older asset can lack the architectures current models need.
             releases = api.get(
                 "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=100",
                 headers=headers,
@@ -3729,16 +3795,22 @@ def _install_llama(tag: str | None, dest: str | None, name: str | None,
             # `list` that shadows the builtin inside this function.
             if not isinstance(releases, builtins.list) or not releases:
                 raise RuntimeError("no releases found")
-            release = next(
-                (r for r in releases
-                 if _pick_asset(r.get("assets") or [], patterns)[0]),
-                None,
-            )
+            release = _select_compatible_release(releases, patterns)
             if release is None:
-                raise RuntimeError(
-                    "no recent llama.cpp release carries an asset for "
-                    f"{os_name}/{arch} backend '{backend}'"
-                )
+                local = _find_local_llama_server()
+                local_kind = (_local_binary_backend(local) or "").lower() if local else ""
+                if local and local_kind == backend:
+                    click.echo(
+                        f"note: no qualifying {MINIMUM_LLAMA_CPP_TAG}+ asset; "
+                        f"using the matching local {local_kind} build at {local}",
+                        err=True,
+                    )
+                    return _install_from_local(
+                        local, asset_name=None, bin_dir=bin_dir,
+                        exe_name=exe_name, backend=local_kind,
+                        os_name=os_name, resources=resources,
+                    )
+                raise _no_compatible_release_error(os_name, arch, backend)
     except RuntimeError:
         raise
     except Exception as e:
@@ -3754,22 +3826,22 @@ def _install_llama(tag: str | None, dest: str | None, name: str | None,
         # built with ./scripts/build_llama_cpp.sh doesn't end up with
         # a CPU binary and -ngl 99 refusing to start.
         local = _find_local_llama_server()
-        if local and backend != "cpu":
+        local_kind = (_local_binary_backend(local) or "").lower() if local else ""
+        if local and backend != "cpu" and local_kind == backend:
             click.echo(
                 f"note: no {backend} asset on llama.cpp releases for "
-                f"{os_name}/{arch}; using locally-built llama-server at "
-                f"{local} instead. (Build with "
-                f"./scripts/build_llama_cpp.sh to refresh.)",
+                f"{os_name}/{arch}; using the matching local build at {local}",
                 err=True,
             )
-            backend = _local_binary_backend(local) or backend
             return _install_from_local(local, asset_name=None,
                                        bin_dir=bin_dir, exe_name=exe_name,
-                                       backend=backend, os_name=os_name, resources=resources)
+                                       backend=local_kind, os_name=os_name,
+                                       resources=resources)
         names = ", ".join(a.get("name", "") for a in assets[:12])
         raise RuntimeError(
             f"no asset matching {backend} for {os_name}/{arch} in {tag_name}; "
-            f"available (first 12): {names}"
+            f"available (first 12): {names}. Build {tag_name} from source, "
+            "set LLAMA_CPP_BLD to its build directory, then retry"
         )
     if matched_backend != backend:
         # Release fell back to a different backend than requested —

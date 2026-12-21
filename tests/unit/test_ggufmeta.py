@@ -6,10 +6,8 @@ import pytest
 
 from tokirecur.ggufmeta import GgufMeta, read_gguf_meta
 
-# GGUF value types: int32 = 5, float32 = 6, string = 8. The float type
-# was wrong here (7 is bool) and no test used a float, so the mistake
-# stayed invisible until the rope metadata needed one.
-_I32, _F32, _STRING = 5, 6, 8
+# GGUF value types used by these headers.
+_I32, _F32, _BOOL, _STRING, _ARRAY = 5, 6, 7, 8, 9
 
 
 def _gguf_bytes(kv: dict[str, object]) -> bytes:
@@ -21,13 +19,26 @@ def _gguf_bytes(kv: dict[str, object]) -> bytes:
     for key, value in kv.items():
         b = key.encode()
         out += struct.pack("<Q", len(b)) + b
-        if isinstance(value, int):
+        if isinstance(value, bool):
+            out += struct.pack("<I", _BOOL) + struct.pack("<B", value)
+        elif isinstance(value, int):
             out += struct.pack("<I", _I32) + struct.pack("<i", value)
         elif isinstance(value, float):
             out += struct.pack("<I", _F32) + struct.pack("<f", value)
         elif isinstance(value, str):
             sb = value.encode()
             out += struct.pack("<I", _STRING) + struct.pack("<Q", len(sb)) + sb
+        elif isinstance(value, list):
+            if all(isinstance(v, bool) for v in value):
+                elem_type, fmt = _BOOL, "<B"
+            elif all(isinstance(v, int) and not isinstance(v, bool) for v in value):
+                elem_type, fmt = _I32, "<i"
+            else:
+                raise AssertionError(f"unsupported test array {value!r}")
+            out += struct.pack("<I", _ARRAY)
+            out += struct.pack("<I", elem_type) + struct.pack("<Q", len(value))
+            for item in value:
+                out += struct.pack(fmt, item)
         else:
             raise AssertionError(f"unsupported test value {value!r}")
     return bytes(out)
@@ -50,6 +61,78 @@ def test_reads_core_metadata(tmp_path):
     })
     meta = read_gguf_meta(p)
     assert meta == GgufMeta(1024, 16, 16, 8, 32768, architecture="qwen2")
+    assert meta.complete
+
+
+def test_reads_nemochonk_per_layer_memory_layout(tmp_path):
+    p = _write(tmp_path, {
+        "general.architecture": "nemochonk",
+        "nemochonk.embedding_length": 3072,
+        "nemochonk.block_count": 4,
+        "nemochonk.attention.head_count": 16,
+        "nemochonk.attention.head_count_kv": [0, 1, 0, 1],
+        "nemochonk.attention.key_length": 256,
+        "nemochonk.attention.value_length": 256,
+        "nemochonk.attention.indexer.head_count": 4,
+        "nemochonk.attention.indexer.key_length": 128,
+        "nemochonk.attention.indexer.top_k": 2048,
+        "nemochonk.ssm.conv_kernel": 4,
+        "nemochonk.ssm.group_count": 24,
+        "nemochonk.ssm.state_size": 128,
+        "nemochonk.ssm.time_step_rank": 24,
+        "nemochonk.ssm.inner_size": 1536,
+    })
+    meta = read_gguf_meta(p)
+    assert meta.n_head_kv is None  # never coerce the array to a scalar
+    assert not meta.complete
+    assert meta.memory.head_count_kv == (0, 1, 0, 1)
+    assert meta.memory.key_length == 256
+    assert meta.memory.value_length == 256
+    assert meta.memory.indexer_head_count == 4
+    assert meta.memory.indexer_key_length == 128
+    assert meta.memory.indexer_top_k == 2048
+    assert meta.memory.ssm_conv_kernel == 4
+    assert meta.memory.ssm_group_count == 24
+    assert meta.memory.ssm_state_size == 128
+    assert meta.memory.ssm_time_step_rank == 24
+    assert meta.memory.ssm_inner_size == 1536
+    assert meta.memory.invalid_keys == ()
+
+
+def test_reads_muse_sliding_window_pattern(tmp_path):
+    p = _write(tmp_path, {
+        "general.architecture": "muse-glimmer",
+        "muse-glimmer.embedding_length": 6656,
+        "muse-glimmer.block_count": 4,
+        "muse-glimmer.attention.head_count": 32,
+        "muse-glimmer.attention.head_count_kv": 2,
+        "muse-glimmer.attention.key_length": 128,
+        "muse-glimmer.attention.value_length": 128,
+        "muse-glimmer.attention.sliding_window": 2048,
+        "muse-glimmer.attention.sliding_window_pattern": [True, True, False, True],
+    })
+    meta = read_gguf_meta(p)
+    assert meta.complete
+    assert meta.memory.head_count_kv == 2
+    assert meta.memory.sliding_window == 2048
+    assert meta.memory.sliding_window_pattern == (True, True, False, True)
+
+
+def test_llama_fallback_still_reads_heads_after_arch_dimensions(tmp_path):
+    p = _write(tmp_path, {
+        "general.architecture": "custom",
+        "custom.embedding_length": 1024,
+        "custom.block_count": 16,
+        "llama.attention.head_count": 8,
+        "llama.attention.head_count_kv": 4,
+        "llama.context_length": 4096,
+    })
+    meta = read_gguf_meta(p)
+    assert meta.n_embd == 1024
+    assert meta.n_layer == 16
+    assert meta.n_head == 8
+    assert meta.n_head_kv == 4
+    assert meta.context_length == 4096
     assert meta.complete
 
 
