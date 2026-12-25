@@ -4,27 +4,174 @@ All notable changes to TokiRecur are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.6.0] - 2026-12-25
+
+A major release: native Linux NVIDIA CUDA and multi-GPU planning, cluster v1,
+one-key harness installation from the launcher, Linux and macOS packaged
+installers, broad cross-platform reliability fixes, and the classic launcher
+and chat TUI restored as the default interface.
+
+### Added
+- **Linux x86_64 NVIDIA CUDA and multi-GPU support**:
+  - Rich GPU profiles include every GPU's index, name, UUID, total/free VRAM,
+    compute capability, PCI bus, NVLink/topology status (unknown when
+    unavailable under gVisor), shared RAM and aggregate VRAM.
+  - `toki hardware`, `toki doctor`, `bench` and backend status report all GPUs
+    and respect `CUDA_VISIBLE_DEVICES`.
+  - Model specs and registry YAML accept `devices`, `split_mode`,
+    `tensor_split` and `main_gpu`, plus `TOKI_CUDA_DEVICES`,
+    `TOKI_SPLIT_MODE`, `TOKI_TENSOR_SPLIT` and `TOKI_MAIN_GPU`.
+  - Automatic placement chooses one GPU when the model and KV fit, or a
+    VRAM-proportional layer/tensor split across the pool. Explicit row split,
+    tensor split, main-GPU selection and CPU-only fallback remain available;
+    models that cannot fit are refused with a VRAM diagnostic.
+  - Placement flags are emitted only when the backend supports them; hybrid
+    RAM checks, registry pin precedence, per-device `model status` /
+    `gpu_state` reporting and terse-log process-argv fallback are included.
+- **TokiRecur cluster v1**:
+  - New `toki cluster add|remove|list|status|worker|serve|model use|model stop|down`
+    commands with owner-only `~/.config/tokirecur/cluster.yaml` configuration.
+  - Authenticated worker agents expose `/node/*` APIs and proxy inference to
+    their local daemon; the coordinator aggregates `/v1/models`, routes
+    OpenAI/Anthropic/Gemini/Responses routes with session affinity, least-
+    inflight fallback, pre-first-byte retry/failover, client cancellation and
+    `/cluster/status` / `/healthz`.
+  - Replica placement across distinct workers/GPUs and pooled-VRAM placement
+    using CUDA `ggml-rpc-server` workers with a coordinator-local
+    `llama-server --rpc` layer split.
+  - Security defaults: bearer tokens with constant-time comparison, owner-only
+    secret files, loopback defaults and non-loopback refusal without a token.
+    The cluster guide documents the unauthenticated RPC transport and the
+    unverified true cross-host pooling limit (`scripts/linux/README-CLUSTER.md`).
+- **One-key harness installation in the launcher**:
+  - Enter on a missing harness opens a confirmation dialog with the official
+    source, exact command, prerequisites and EULA when required, streams live
+    installer output, supports Esc cancellation before/during install,
+    refreshes PATH and shell profiles, then launches the harness through the
+    existing model-binding flow.
+  - The plain `TOKI_CLI=1` menu offers the same install with an explicit `y`
+    confirmation and blocks accidental installs; unsupported cases explain
+    what to do.
+  - Official recipes for 20 harnesses (OpenCode, Hermes Agent, OpenClaw, Codex,
+    MiMo Code, MiniMax Code, Qwen Code, Factory Droid, Cline, DeepSeek
+    Harness, Grok Build, Kilo Code, Pi, GitHub Copilot, Claude Code, Kimi
+    Code, OMP, Goose, Pool and Antigravity) with Node requirement checks,
+    detached installer sessions, download-to-file execution, concurrency guard
+    and bounded output.
+  - Pool EULA acceptance is explicit; TokiRecur Desktop and OpenCode on Windows
+    show manual guidance; DeepSeek Harness installs the CLI and explains that
+    upstream no longer ships a built-in `tui` profile.
+- **Linux and macOS packaged installers**:
+  - Added `scripts/package-linux.sh`, `scripts/linux/install-linux.sh`,
+    `scripts/linux/README-LINUX.md`, `scripts/linux/README-CLUSTER.md`,
+    `scripts/package-macos.sh`, `scripts/macos/install-macos.sh` and
+    `scripts/macos/README-MACOS.md`.
+  - Online and offline wheelhouse packages for Python 3.12/3.13/3.15 with
+    wheelhouse Python/architecture/glibc validation, private venv installs,
+    user-local `toki`/`tokirecur` launchers, and idempotent shell profile PATH
+    blocks with rollback.
+  - Linux supports bash, zsh and sh profiles; macOS arm64 rejects Rosetta
+    Python and installs under Application Support.
+- **Windows reliability and diagnostics**:
+  - Classic conhost glyph fallback for geometric symbols, VT-output enablement
+    before terminal reset, cleanup reset output restricted to real TTYs,
+    PowerShell clipboard fallback using UTF-8 stdin, process identity
+    verification against PID reuse, process-tree termination, native Windows
+    listener lookup, CRT/`cmd.exe` quoting for `.cmd` shims, DLL-not-found
+    exit hints for the Visual C++ Redistributable, and expanded Windows
+    troubleshooting docs.
+  - Per-user Windows installer improvements: 64-bit Python resolution, PATH
+    registry type preservation and deduplication, machine-PATH shadow refusal,
+    `tokirecur.cmd` alias and offline wheelhouse validation.
+- **macOS launchd and installer hardening**:
+  - The launchd service script sets HOME/XDG/PATH when started with a minimal
+    environment and finds Homebrew `toki` and `cloudflared`.
+  - Cloudflared discovery checks Homebrew paths, and macOS quick tunnels use
+    `--protocol http2`.
+- **Performance**:
+  - Split GGUF header scans skip tokenizer strings instead of decoding
+    hundreds of thousands of strings, and cache split metadata by
+    path/size/mtime/inode for faster startup and model healing.
 
 ### Changed
-- Build the ROCm container with upstream llama.cpp `b13565`, whose source
-  includes both NemoChonk and the Muse Glimmer 1.5 projector. Automatic
-  binary installs require `b13565` or newer instead of silently falling
-  back to an older asset; Linux ROCm users need a source build at this tag
-  because it ships no Linux ROCm binary.
+- **Classic launcher and chat TUI restored as the default UI**:
+  - Restored the pre-0.5 single-column launcher, classic chat layout and house
+    palette (`default`: black background, yellow accent) as the default
+    interface and default theme.
+  - Removed the 0.5 `light` theme and generated palette module, `Ctrl+K`
+    command palette/command registry, folded reasoning/sidebar toggles, and
+    the launcher filter/detail-pane redesign (`tui/commands.py`,
+    `tui/palette.py`, related tests and CSS).
+  - Kept the 0.5 TUI stream-end safety checks plus later Windows glyph and
+    hardware-aware tagline improvements.
+- **ROCm build and binary requirements**:
+  - Build the ROCm container with upstream llama.cpp `b13565`, whose source
+    includes NemoChonk and the Muse Glimmer 1.5 projector. Automatic binary
+    installs require `b13565` or newer instead of falling back to an older
+    asset; Linux ROCm users need a source build because no Linux ROCm binary
+    is shipped at this tag.
+- **Model compatibility and lifecycle**:
+  - Plan NemoChonk attention/indexer/recurrent state and Muse Glimmer's mixed
+    full/sliding-window caches from GGUF metadata; check exact context, KV
+    precision, slot count and final argument overrides before starting.
+  - Read mixed-modality vision projector metadata, report text-only models and
+    include the upstream build requirement in recovery hints; count every
+    split GGUF shard and refuse to present an incomplete split as installed.
+  - Startup/health waits now fail fast when llama-server or the daemon exits
+    during startup, reporting the exit code and log tail (with Windows DLL
+    hints); stale pidfiles are identity-checked before stopping; shutdown uses
+    process-tree termination and waits for exit.
+  - `toki up` with registry defaults uses the full registry launch path
+    (KV/reasoning settings, aliases and CUDA placement); foreground runs reap
+    children cleanly.
+  - `toki model status` reports device placement and split mode; GPU state
+    reads only the newest llama.log run and falls back to live process argv.
+  - `bench` detects multiple GPUs as `N × GPU`; CLI/plain chat keep plain
+    status output when redirected and enable Windows ANSI only for TTYs.
+  - Public server cloudflared discovery and guidance cover macOS and Windows
+    install locations.
+- **Documentation and installers**:
+  - README links Linux/macOS guides, documents harness Enter-install and the
+    qualified CUDA/cluster scope; Windows README covers the new alias, Python
+    requirements and troubleshooting.
+  - Root `install.sh` fails before touching system files when systemd is not
+    running and rejects Rosetta Python on Apple Silicon; curl/per-user
+    installers validate Python version/architecture and `venv`/`ensurepip`.
 
 ### Fixed
-- Make per-user install and reinstall update both `toki` and `tokirecur`
-  launchers and the verified backend. Retain previous versions and roll back
-  partial publication failures instead of leaving a stale command or backend.
-- Read mixed-modality vision projector metadata, report when a model is
-  text-only, and include the upstream build requirement in recovery hints.
-- Count every split GGUF shard in model reporting and refuse to present an
-  incomplete split as installed.
-- Plan NemoChonk attention/indexer/recurrent state and Muse Glimmer's mixed
-  full/sliding-window caches from their GGUF metadata. Check the exact
-  context, KV precision, slot count, and final argument overrides before
-  starting a server.
+- **Loopback proxy isolation**: Loopback daemon, backend, web, CLI, TUI, REPL,
+  bench and selector calls bypass system HTTP proxies (`trust_env=False` and
+  the shared `net.py` helpers) while external downloads still honor proxy
+  settings.
+- **Public gateway security**: Strip client/proxy forwarding headers
+  (`Forwarded`, `X-Forwarded-*`, `X-Real-IP`, `CF-Connecting-IP` and related)
+  before forwarding to the loopback daemon so public clients cannot spoof a
+  local source address; internal auth headers remain gateway-only.
+- **Public server lifecycle**: cloudflared termination uses process-tree
+  termination on Windows; missing-cloudflared errors give OS-appropriate
+  install instructions and search Homebrew/WinGet/Program Files paths.
+- **Installer updates and rollback**: Per-user install/reinstall updates both
+  `toki` and `tokirecur` launchers plus the verified backend, retains previous
+  versions and rolls back partial publication failures; Linux/macOS PATH blocks
+  and Windows PATH rewrites are idempotent and rollback-safe.
+- **TUI safety and terminals**: Restored HTTP 200 SSE truncation and error-frame
+  detection so partial or error-ended streams are never recorded as successful
+  replies; classic conhost glyphs fall back to ASCII; cleanup emits ANSI resets
+  only to real terminals and enables VT mode first; `dsh-web` log opening works
+  without `os.fchmod` on Windows.
+- **Startup and stop correctness**: Early child exit, stale PID reuse, stale
+  daemon takeover, Windows `.cmd` quoting, process-tree cleanup and missing
+  MSVC runtime errors produce actionable errors; model status and hardware
+  scans no longer misidentify old log runs or broken split sets.
+- **Launcher/CLI**: Built-in Chat/TUI remains available when the `toki` shim is
+  absent (Windows resolves the running interpreter); client configs and
+  launcher statuses refresh correctly; harness install errors/dialogs stay
+  within the terminal.
+
+### Removed
+- `src/tokirecur/tui/commands.py`, `src/tokirecur/tui/palette.py` and their
+  tests; the 0.5 light theme, command palette, folded reasoning/sidebar toggles
+  and launcher filter/detail-pane UI. The classic UI is the default again.
 
 ## [0.5.0] - 2026-12-17
 
