@@ -2554,6 +2554,117 @@ def set_binary(name: str, binary: str, path: Path | None = None,
     return updated
 
 
+_BACKEND_NAMES = frozenset({
+    "cuda", "rocm", "vulkan", "sycl", "openvino", "metal", "mlx", "cpu",
+})
+
+
+def _strip_backend_extra_args(extra_args: list[str]) -> list[str]:
+    """Drop offload/device pins so a backend selection owns those flags."""
+    out: list[str] = []
+    index = 0
+    while index < len(extra_args):
+        arg = str(extra_args[index])
+        if arg in ("-ngl", "--n-gpu-layers", "--device"):
+            index += 2 if index + 1 < len(extra_args) else 1
+            continue
+        if arg.startswith(("--n-gpu-layers=", "--device=")):
+            index += 1
+            continue
+        out.append(arg)
+        index += 1
+    return out
+
+
+def model_backend(spec: ModelSpec) -> str:
+    """The backend a model will actually use at launch.
+
+    A pinned ``-ngl 0`` wins over the binary's compiled backend: on
+    macOS the universal Metal build runs CPU-only through that pin, and
+    the settings row/picker must report CPU rather than Metal.
+    """
+    extra = list(getattr(spec, "extra_args", None) or [])
+    for index, raw in enumerate(extra):
+        arg = str(raw)
+        value: str | None = None
+        if arg in ("-ngl", "--n-gpu-layers") and index + 1 < len(extra):
+            value = str(extra[index + 1])
+        elif arg.startswith("--n-gpu-layers="):
+            value = arg.split("=", 1)[1]
+        if value is not None:
+            try:
+                if int(value) <= 0:
+                    return "CPU"
+            except ValueError:
+                pass
+    from ..diagnose import binary_backend
+
+    return binary_backend(str(getattr(spec, "binary", "") or "")) or ""
+
+
+def set_model_backend(
+    name: str,
+    backend: str,
+    binary: str | None = None,
+    path: Path | None = None,
+    *,
+    apply: bool = False,
+) -> ModelSpec:
+    """Select a runtime backend for one model and persist it atomically.
+
+    ``binary`` is the build resolved by the caller: an existing build is
+    reused for CPU mode so selecting CPU never swaps or downgrades the
+    shared state binary. CPU mode on a GPU-capable binary (macOS's
+    universal Metal build, CUDA, Vulkan, ...) pins ``-ngl 0`` in
+    ``extra_args``; ``_llama_args`` then adds ``--device none`` so
+    llama.cpp cannot quietly put layers back on a device. A CPU-only
+    build needs no pin. Selecting a GPU backend removes the pins so it
+    actually runs on that device.
+
+    With ``apply=True`` the model stack is restarted through
+    ``use_model`` like an edit from the settings pane.
+    """
+    key = (backend or "").strip().lower()
+    if key not in _BACKEND_NAMES:
+        raise ValueError(f"unknown backend: {backend!r}")
+    reg = path or DEFAULT_REGISTRY
+    with _flock(reg):
+        specs = load_registry(reg)
+        idx = next((i for i, s in enumerate(specs) if s.name == name), None)
+        if idx is None:
+            raise KeyError(f"unknown model '{name}'")
+        spec = specs[idx]
+        target = str(binary if binary is not None else spec.binary or "").strip()
+        if not target:
+            raise ValueError("no llama-server build selected")
+        kind = (_check_backend_binary(target) or "").strip().lower()
+        if key != "cpu" and kind == "cpu":
+            raise ValueError(
+                f"{target} is a CPU-only build and cannot run the {key} backend"
+            )
+        new_raw = dict(spec.raw)
+        new_raw["binary"] = target
+        extra = _strip_backend_extra_args(list(spec.extra_args or []))
+        if key == "cpu" and kind != "cpu":
+            extra.extend(["-ngl", "0"])
+        new_raw["extra_args"] = extra
+        new_spec = _build_spec(new_raw)
+        specs[idx] = new_spec
+        _write_registry(reg, specs)
+    if apply:
+        try:
+            use_model(
+                name, stop_others=False, registry=reg, force_restart=True,
+            )
+        except (RuntimeError, OSError) as exc:
+            logger.warning(
+                "could not restart '%s' after %s backend change: %s",
+                name, key, exc,
+            )
+            raise
+    return new_spec
+
+
 # Fields editable from the launcher settings pane. Each maps to a
 # validator: the value comes in as a string and is converted/checked
 # before being written back. Anything not in this list is read-only

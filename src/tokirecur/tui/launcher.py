@@ -764,18 +764,70 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
         )
         return path
 
-    def _warn_about_backend(self, name: str, binary: str) -> None:
-        """Say what the model will now run on.
+    def _existing_model_binary(self, name: str) -> tuple[str, str]:
+        """Return (build path, backend) of the model's current usable build.
 
-        A CPU-only build loads the model and answers - ten to thirty
-        times slower, with nothing in the output to say why.
+        Prefers the model's own binary, then the shared installed build;
+        used so selecting the current backend, or CPU (which can reuse a
+        GPU-capable build with ``-ngl 0``), does not reinstall or
+        downgrade the shared binary.
         """
-        backend = _backend_label(binary)
-        if not backend or backend.upper() == "CPU":
+        from .. import ctl as ctl_mod
+        from ..diagnose import binary_backend
+
+        spec = next((s for s in self.specs if s.name == name), None)
+        if spec is None:
+            try:
+                spec = next(
+                    (s for s in ctl_mod.load_registry() if s.name == name), None,
+                )
+            except Exception:
+                spec = None
+        candidates: list[str] = []
+        raw = str(getattr(spec, "binary", "") or "").strip() if spec else ""
+        if raw:
+            path = Path(raw).expanduser()
+            if path.is_file() and os.access(path, os.X_OK):
+                candidates.append(str(path))
+            elif os.sep not in raw and "/" not in raw:
+                found = shutil.which(raw)
+                if found:
+                    candidates.append(found)
+        if not candidates:
+            installed = ctl_mod._installed_binary()
+            if installed:
+                candidates.append(installed)
+        for candidate in candidates:
+            try:
+                kind = (binary_backend(candidate) or "").strip().lower()
+            except Exception:
+                kind = ""
+            if kind:
+                return candidate, kind
+        return "", ""
+
+    async def _resolve_backend_build(self, name: str, backend: str) -> str | None:
+        """Find the binary for a backend, installing only when needed.
+
+        CPU mode reuses any existing build because ``set_model_backend``
+        pins ``-ngl 0`` / ``--device none``; GPU backends reuse a build
+        matching the requested backend and otherwise call install-llama.
+        """
+        key = backend.strip().lower()
+        existing, kind = await asyncio.to_thread(self._existing_model_binary, name)
+        if existing and (key == "cpu" or kind == key):
+            return existing
+        return await self._install_backend(name, key)
+
+    def _warn_about_backend(
+        self, name: str, binary: str, backend: str | None = None,
+    ) -> None:
+        """Say what the model will now run on."""
+        label = backend if backend is not None else _backend_label(binary)
+        if label and label.upper() == "CPU":
             self.notify(
-                f"{name} now runs on {backend or 'an unknown backend'} - "
-                f"a CPU build answers ten to thirty times slower",
-                timeout=6, severity="warning",
+                f"{name} now runs CPU-only — GPU offload is disabled",
+                timeout=5, severity="warning",
             )
 
     async def _commit_edit(self, name: str, field: str, new_value: str, apply: bool) -> None:
@@ -793,28 +845,30 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
         # up. Sync-only and no-op fields don't need a marker.
         if field in _RESTART_REQUIRED_FIELDS:
             self._restarting[(name, field)] = time.monotonic()
-        shown = _display_choice(
-            next((s for s in self.specs if s.name == name), None),
-            field, new_value,
-        )
+        spec_before = next((s for s in self.specs if s.name == name), None)
+        shown = _display_choice(spec_before, field, new_value)
+        backend_choice: str | None = None
         if field == "binary" and _is_backend_choice(new_value):
-            # The dropdown asks for a backend, not a path. Installing
-            # that build is the CLI's job - it knows the release
-            # assets, the env block and the self-check - so the
-            # launcher runs it and then points the model at the result.
-            installed = await self._install_backend(name, str(new_value))
+            # The dropdown asks for a backend, not a path. Install the
+            # requested build only when no matching build already works;
+            # CPU mode reuses the existing build with CPU-only pins.
+            backend_choice = str(new_value).strip().lower()
+            installed = await self._resolve_backend_build(name, backend_choice)
             if installed is None:
                 self._restarting.pop((name, field), None)
                 return
             new_value = installed
-            shown = _display_choice(
-                next((s for s in self.specs if s.name == name), None),
-                field, new_value,
-            )
+            shown = _display_choice(spec_before, field, backend_choice)
         try:
-            await asyncio.to_thread(
-                ctl_mod.update_spec_field, name, field, new_value, apply=apply
-            )
+            if backend_choice is not None:
+                await asyncio.to_thread(
+                    ctl_mod.set_model_backend,
+                    name, backend_choice, new_value, apply=apply,
+                )
+            else:
+                await asyncio.to_thread(
+                    ctl_mod.update_spec_field, name, field, new_value, apply=apply
+                )
         except (ValueError, KeyError) as e:
             self._restarting.pop((name, field), None)
             self.notify(str(e), timeout=4, severity="error")
@@ -843,7 +897,11 @@ class LauncherApp(art.ThemedApp, App[dict | None]):
                 timeout=3,
             )
             if field == "binary":
-                self._warn_about_backend(name, str(new_value))
+                spec_now = next((s for s in self.specs if s.name == name), None)
+                self._warn_about_backend(
+                    name, str(new_value),
+                    _spec_backend(spec_now) if spec_now is not None else None,
+                )
         elif field in _SYNC_ONLY_FIELDS:
             self.notify(
                 f"{name}.{field} = {shown}  ·  configs synced",
@@ -2574,6 +2632,8 @@ def _edit_value(spec: Any, field: str, fallback: str = "") -> str:
 
 def _display_choice(spec: Any, field: str, value: str) -> str:
     """A dropdown value as the person sees it, for confirm copy."""
+    if field == "binary" and _is_backend_choice(value):
+        return _BACKEND_LABELS.get(str(value).strip().upper(), str(value))
     if field != "adapter_mode":
         return value
     from ..adapters import (
@@ -2675,9 +2735,9 @@ def _backend_choices(spec: Any) -> dict[str, str]:
     except Exception:
         backends = ["CPU"]
     choices: dict[str, str] = {}
+    current = _spec_backend(spec)
     for backend in backends:
         label = _BACKEND_LABELS.get(backend.upper(), backend.title())
-        current = _backend_label(str(getattr(spec, "binary", "") or ""))
         if current and current.upper() == backend.upper():
             label = f"{label} (current)"
         choices[label] = backend.lower()
@@ -2751,6 +2811,18 @@ def _backend_label(binary: str) -> str:
         return ""
 
 
+def _spec_backend(spec: Any) -> str:
+    """The backend the model will actually run on, including CPU pins."""
+    if spec is None:
+        return ""
+    try:
+        from ..ctl import model_backend
+
+        return model_backend(spec) or ""
+    except Exception:
+        return _backend_label(str(getattr(spec, "binary", "") or ""))
+
+
 def _settings_rows(
     specs: Any,
     app: LauncherApp | None = None,
@@ -2795,10 +2867,17 @@ def _settings_rows(
         for s in specs
         for mode in [active_adapter_mode(s)]
     )
+    backend_part = tuple(
+        (
+            str(getattr(s, "binary", "") or ""),
+            tuple(str(arg) for arg in (getattr(s, "extra_args", None) or [])),
+        )
+        for s in specs
+    )
     theme_part = theme[2]
     key = (
         tuple(s.name for s in specs), live_part, adapter_part, recorder,
-        theme_part,
+        theme_part, backend_part,
     )
     cached = _SETTINGS_ROWS_CACHE.get(key)
     if cached is not None:
@@ -2830,12 +2909,6 @@ def _settings_rows(
                 rows.append((spec.name, field, describe_active(spec)))
                 continue
             reg_value = getattr(spec, field, None)
-            if field == "binary" and reg_value:
-                # Say what the build actually is: the path alone does
-                # not say whether the model will end up on the GPU.
-                backend = _backend_label(str(reg_value))
-                if backend:
-                    reg_value = f"{reg_value}  ·  {backend}"
             live_value = _live_value(app, spec, field)
             mismatched = (
                 live_value is not None
@@ -2843,7 +2916,19 @@ def _settings_rows(
                 and str(live_value) != str(reg_value)
             )
             if mismatched:
-                value = f"reg:{reg_value} · live:{live_value}"
+                shown_reg = reg_value
+                if field == "binary" and reg_value:
+                    backend = _spec_backend(spec)
+                    if backend:
+                        shown_reg = f"{reg_value}  ·  {backend}"
+                value = f"reg:{shown_reg} · live:{live_value}"
+            elif field == "binary" and reg_value:
+                # Say what the build actually is: the path alone does
+                # not say whether the model will end up on the GPU.
+                backend = _spec_backend(spec)
+                value = (
+                    f"{reg_value}  ·  {backend}" if backend else str(reg_value)
+                )
             elif isinstance(reg_value, (list, tuple)):
                 # A list of levels reads as the levels, not as a repr.
                 value = ", ".join(str(v) for v in reg_value)

@@ -1249,6 +1249,219 @@ def test_a_failed_install_keeps_the_model_on_its_build(
     assert ctl.get_model(name).binary == before
 
 
+def _set_model_raw(name: str, **fields) -> None:
+    import yaml
+
+    reg = ctl.DEFAULT_REGISTRY
+    data = yaml.safe_load(reg.read_text())
+    for model in data["models"]:
+        if model["name"] == name:
+            model.update(fields)
+    reg.write_text(yaml.safe_dump(data, sort_keys=False))
+    ctl.invalidate_registry_cache(reg)
+    launcher_mod.invalidate_settings_rows()
+
+
+def _backend_fixture(tmp_path, monkeypatch):
+    """Create a fake universal build and a backend probe for it."""
+    from tokirecur import diagnose
+
+    build = tmp_path / "llama-server"
+    build.write_text("#!/bin/sh\n")
+    build.chmod(0o755)
+    backends = {str(build): "Metal"}
+    monkeypatch.setattr(
+        diagnose, "binary_backend",
+        lambda path: backends.get(str(path), ""),
+    )
+
+    name = ctl.load_registry()[0].name
+    gguf = tmp_path / "model.gguf"
+    gguf.write_bytes(b"GGUF")
+    _set_model_raw(
+        name, binary=str(build), extra_args=["--custom-flag"], gguf=str(gguf),
+    )
+    return name, build, backends
+
+
+def test_backend_picker_cpu_pins_existing_metal_build_then_metal_clears(
+    tmp_path, monkeypatch,
+):
+    """CPU on a macOS universal build must reuse it with -ngl 0, and
+    selecting Metal again must clear the pin. No binary download."""
+    from textual.widgets import Select
+
+    from tokirecur import diagnose
+    from tokirecur.tui import launcher as launcher_mod
+
+    name, build, backends = _backend_fixture(tmp_path, monkeypatch)
+    _stub_the_stack(monkeypatch)
+    monkeypatch.setattr(diagnose, "available_backends", lambda: ["METAL", "CPU"])
+    real_run = subprocess.run
+
+    def no_download(cmd, **kw):
+        if isinstance(cmd, (list, tuple)) and "install-llama" in cmd:
+            raise AssertionError(f"unexpected backend download: {cmd}")
+        return real_run(cmd, **kw)
+
+    monkeypatch.setattr(launcher_mod.subprocess, "run", no_download)
+
+    async def choose(pilot, app, value: str) -> None:
+        launcher_mod.invalidate_settings_rows()
+        rows = launcher_mod._settings_rows(app.specs, app=app)
+        idx = next(
+            i for i, (row_name, field, _) in enumerate(rows)
+            if row_name == name and field == "binary"
+        )
+        app.settings_idx = idx
+        await pilot.press("enter")
+        await pilot.pause()
+        assert app.screen.__class__.__name__ == "SettingsChoiceScreen"
+        select = app.screen.query_one("#settings-choice-select", Select)
+        select.value = value
+        await pilot.pause()
+        assert app.screen.__class__.__name__ == "ConfirmRestartScreen"
+        await pilot.click("#confirm-ok")
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        for _ in range(100):
+            await pilot.pause()
+            spec = ctl.get_model(name)
+            if value == "cpu" and spec.extra_args == ["--custom-flag", "-ngl", "0"]:
+                return
+            if value == "metal" and spec.extra_args == ["--custom-flag"]:
+                return
+            await asyncio.sleep(0.05)
+        raise AssertionError(f"backend pick {value!r} was not applied")
+
+    async def run_app():
+        app = LauncherApp()
+        async with app.run_test(size=(100, 34)) as pilot:
+            await pilot.pause()
+            await pilot.press("s")
+            await pilot.pause()
+            await choose(pilot, app, "cpu")
+            cpu_spec = ctl.get_model(name)
+            assert cpu_spec.binary == str(build)
+            assert cpu_spec.extra_args == ["--custom-flag", "-ngl", "0"]
+            assert launcher_mod._spec_backend(cpu_spec) == "CPU"
+            assert launcher_mod._display_choice(cpu_spec, "binary", "cpu") == "CPU"
+            choices = launcher_mod._backend_choices(cpu_spec)
+            assert choices.get("CPU (current)") == "cpu"
+            assert "Metal (current)" not in choices
+            rows = launcher_mod._settings_rows(app.specs, app=app)
+            binary_row = next(v for n, f, v in rows if n == name and f == "binary")
+            assert "CPU" in binary_row
+
+            await choose(pilot, app, "metal")
+            metal_spec = ctl.get_model(name)
+            assert metal_spec.binary == str(build)
+            assert metal_spec.extra_args == ["--custom-flag"]
+            assert launcher_mod._spec_backend(metal_spec) == "Metal"
+            choices = launcher_mod._backend_choices(metal_spec)
+            assert choices.get("Metal (current)") == "metal"
+            assert "CPU (current)" not in choices
+        return app
+
+    app = asyncio.run(run_app())
+    assert backends[str(build)] == "Metal"
+    assert app is not None
+
+
+def test_cpu_backend_pins_for_llama_and_gpu_clears_them(tmp_path, monkeypatch):
+    """The pins the selector writes feed _llama_args: -ngl 0 and
+    --device none for CPU, cleared for a GPU backend."""
+    from tokirecur import ctl as ctl_mod
+
+    name, build, _backends = _backend_fixture(tmp_path, monkeypatch)
+    monkeypatch.setattr(ctl_mod, "_default_ngl", lambda: 99)
+    monkeypatch.setattr(ctl_mod, "_binary_supports", lambda binary, flag: True)
+
+    cpu_spec = ctl_mod.set_model_backend(name, "cpu", str(build), apply=False)
+    assert ctl_mod.model_backend(cpu_spec) == "CPU"
+    args = ctl_mod._llama_args(cpu_spec)
+    assert args[args.index("-ngl") + 1] == "0"
+    assert args[args.index("--device") + 1] == "none"
+
+    metal_spec = ctl_mod.set_model_backend(name, "metal", str(build), apply=False)
+    assert ctl_mod.model_backend(metal_spec) == "Metal"
+    args = ctl_mod._llama_args(metal_spec)
+    assert "-ngl" in args and args[args.index("-ngl") + 1] != "0"
+    if "--device" in args:
+        assert args[args.index("--device") + 1] != "none"
+
+
+def test_cpu_only_binary_runs_cpu_without_a_pin(tmp_path, monkeypatch):
+    """Linux/Windows CPU builds are already CPU; switching to a GPU
+    backend over a CPU-only build is refused."""
+    import pytest
+
+    from tokirecur import ctl as ctl_mod
+    from tokirecur.tui import launcher as launcher_mod
+
+    name, metal_build, backends = _backend_fixture(tmp_path, monkeypatch)
+    cpu_build = tmp_path / "llama-server-cpu"
+    cpu_build.write_text("#!/bin/sh\n")
+    cpu_build.chmod(0o755)
+    backends[str(cpu_build)] = "CPU"
+    monkeypatch.setattr(ctl_mod, "_default_ngl", lambda: 99)
+    monkeypatch.setattr(ctl_mod, "_binary_supports", lambda binary, flag: True)
+
+    spec = ctl_mod.set_model_backend(name, "cpu", str(cpu_build), apply=False)
+    assert spec.extra_args == ["--custom-flag"]
+    assert launcher_mod._spec_backend(spec) == "CPU"
+    assert ctl_mod.model_backend(spec) == "CPU"
+    args = ctl_mod._llama_args(spec)
+    assert args[args.index("-ngl") + 1] == "0"
+    assert args[args.index("--device") + 1] == "none"
+
+    with pytest.raises(ValueError, match="CPU-only build"):
+        ctl_mod.set_model_backend(name, "cuda", str(cpu_build), apply=False)
+
+
+def test_selecting_gpu_backend_strips_previous_cpu_pins(tmp_path, monkeypatch):
+    """Switching to a GPU backend removes CPU pins written by the picker,
+    including equals-form and --device none pins."""
+    from tokirecur import ctl as ctl_mod
+
+    name, build, _backends = _backend_fixture(tmp_path, monkeypatch)
+    _set_model_raw(
+        name,
+        extra_args=["--keep", "--n-gpu-layers=0", "--device", "none", "--tail"],
+    )
+    spec = ctl_mod.set_model_backend(name, "metal", str(build), apply=False)
+    assert spec.extra_args == ["--keep", "--tail"]
+    assert ctl_mod.model_backend(spec) == "Metal"
+
+
+def test_matching_gpu_backend_reuses_build_without_download(
+    tmp_path, monkeypatch,
+):
+    """Selecting the already-installed backend doesn't re-download; a
+    different GPU backend still invokes install-llama."""
+    name, build, backends = _backend_fixture(tmp_path, monkeypatch)
+    app = LauncherApp()
+    app.specs = ctl.load_registry()
+    sync = asyncio.run(app._resolve_backend_build(name, "metal"))
+    assert sync == str(build)
+
+    calls = []
+
+    class FakeProc:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    def fake_run(cmd, **kw):
+        calls.append(list(cmd))
+        return FakeProc()
+
+    monkeypatch.setattr(launcher_mod.subprocess, "run", fake_run)
+    other = asyncio.run(app._resolve_backend_build(name, "vulkan"))
+    assert other is None or other == str(build)  # CLI mock returns registry path
+    assert calls and "install-llama" in calls[0]
+
+
 # ── Missing harness install flow ──────────────────────────────────────
 
 
