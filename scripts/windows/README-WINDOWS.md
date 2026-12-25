@@ -7,13 +7,19 @@ token, no admin rights.
 ## Requirements
 
 - Windows 10 (1809 or newer) or Windows 11, 64-bit.
-- Python 3.10 – 3.13, 64-bit, from
+- Python 3.10 – 3.13, **64-bit**, from
   <https://www.python.org/downloads/windows/>. Tick **Add python.exe to
-  PATH** during setup. The Microsoft Store build works but is harder to
-  find from scripts; the python.org build is the tested one.
+  PATH** during setup. 32-bit Python is rejected. The Microsoft Store
+  build works but is harder to find from scripts; the python.org build is
+  the tested one.
 - Windows Terminal is recommended (it is the default terminal on
-  Windows 11). The launcher also runs in the classic console, but
-  Windows Terminal is faster and renders the box drawing cleanly.
+  Windows 11). The launcher and chat TUI also run in the classic console;
+  a few geometric symbols fall back to ASCII there.
+- Microsoft Visual C++ 2015–2022 Redistributable (x64) for the native
+  `llama-server.exe` build. Most desktops have it; a clean Windows Server
+  image may not. Install it from <https://aka.ms/vs/17/release/vc_redist.x64.exe>
+  if `install-llama` or `toki doctor` reports missing `vcruntime140.dll` /
+  `msvcp140.dll` (exit code 3221225781 / `0xC0000135`).
 - Network access for the Python dependencies. If this folder contains a
   `wheelhouse\` directory, the installer uses it and does not need the
   network.
@@ -27,13 +33,16 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
 That creates `%LOCALAPPDATA%\TokiRecur\venv`, installs the wheel there,
-writes `toki` into `%LOCALAPPDATA%\TokiRecur\bin`, and adds that folder
-to your user PATH. Open a **new** terminal afterwards.
+writes `toki` and `tokirecur` commands into `%LOCALAPPDATA%\TokiRecur\bin`,
+and adds that folder to the front of your user PATH. The existing PATH
+value's registry type is preserved, and quoted/duplicate entries are
+normalized. Open a **new** terminal afterwards.
 
 Options:
 
 ```powershell
-.\install.ps1 -Python "py -3.12"      # pick the interpreter
+.\install.ps1 -Python "py -3.12"                          # pick the interpreter
+.\install.ps1 -Python "C:\Program Files\Python312\python.exe"  # spaced path
 .\install.ps1 -InstallDir D:\Toki     # install elsewhere
 .\install.ps1 -NoPath                 # leave PATH alone
 .\install.ps1 -NoDoctor               # skip the doctor at the end
@@ -41,10 +50,17 @@ Options:
 .\install.ps1 -Online                 # ignore the bundled wheelhouse
 ```
 
-The offline package is built for one Python version (the file name says
-which, e.g. `-py3.12-offline`). If your Python is a different version,
-either install the matching Python, use the online package, or pass
-`-Online`.
+If a machine-wide PATH entry contains another `toki`/`tokirecur` launcher,
+the installer stops and names it, because a user PATH entry cannot outrank
+machine PATH. Remove or replace that machine entry as an administrator.
+If your terminal already had an old `toki`, open a new terminal after the
+install (or `hash -r` in Git Bash).
+
+The offline package is built for one Python version and 64-bit Windows
+(the file name says which, e.g. `-py3.12-offline`). The installer refuses a
+wheelhouse whose wheels target another architecture or Python version. If
+your Python differs, install a matching Python, use the online package, or
+pass `-Online`.
 
 If PowerShell refuses to run the script, the command above already
 bypasses the policy for that one invocation. To allow local scripts
@@ -109,7 +125,6 @@ same TUI runs on Linux, macOS and Windows.
 
 ```powershell
 toki tui        # full-screen chat
-toki chat       # plain CLI chat (no full-screen)
 ```
 
 If you are on a remote shell, a screen reader, or a console that cannot
@@ -118,10 +133,12 @@ host a full-screen app:
 ```powershell
 $env:TOKI_CLI = "1"
 toki            # numbered menu instead of the full-screen launcher
+toki tui        # plain CLI chat (no full-screen)
 ```
 
-`TOKI_CLI=1` also makes `toki tui` use the plain CLI chat. The
-fallback is automatic when Textual is not importable.
+`TOKI_CLI=1` makes `toki tui` use the plain CLI chat, and a non-TTY or
+non-VT console falls back to the plain menu/chat with a note saying why.
+The fallback is automatic when Textual is not importable.
 
 ## Where things live
 
@@ -132,6 +149,7 @@ fallback is automatic when Textual is not importable.
 | Installed llama-server | `%USERPROFILE%\.local\state\tokirecur\bin\llama-server.exe` |
 | Venv | `%LOCALAPPDATA%\TokiRecur\venv` |
 | `toki` command | `%LOCALAPPDATA%\TokiRecur\bin\toki.cmd` |
+| `tokirecur` alias | `%LOCALAPPDATA%\TokiRecur\bin\tokirecur.cmd` |
 
 Every path can be overridden: `TOKI_MODEL_REGISTRY`, `TOKI_STATE_DIR`,
 `TOKI_ACTIVE_MODEL`.
@@ -143,11 +161,19 @@ Every path can be overridden: `TOKI_MODEL_REGISTRY`, `TOKI_STATE_DIR`,
 - **`toki doctor` says CPU only** — install the GPU driver (NVIDIA,
   AMD Adrenalin, or Intel Arc). `toki model install-llama` picks the
   matching build (CUDA / Vulkan / SYCL); the doctor names the build's
-  backend. An Intel iGPU is intentionally kept on the CPU build.
+  backend. An Intel iGPU is intentionally kept on the CPU build. A
+  Microsoft Basic Display Adapter is reported as CPU-only (no vendor
+  GPU driver).
+- **`llama-server` exits immediately with 3221225781 / `0xC0000135`** —
+  Windows could not load a required DLL. Install the Microsoft Visual C++
+  2015–2022 Redistributable (x64) from
+  <https://aka.ms/vs/17/release/vc_redist.x64.exe>, open a new terminal,
+  and retry; `toki model install-llama` and `toki doctor` name the missing
+  runtime and print this link.
 - **The launcher looks garbled** — run it in Windows Terminal
   (`winget install Microsoft.WindowsTerminal`), or use `TOKI_CLI=1`.
 - **A model will not start** — read
-  `%USERPROFILE%\.local\state\tokirecur\<model>\llama.log`; `toki
+  `%USERPROFILE%\.local\state\tokirecur\model\<model>\llama.log`; `toki
   doctor` prints the same tail and the RAM estimate.
 - **Antivirus flags the downloaded llama-server** — it is an unsigned
   upstream llama.cpp release; allow the file or build from source.

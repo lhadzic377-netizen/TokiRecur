@@ -150,8 +150,13 @@ def test_missing_agent_warns(monkeypatch, quit_after, capsys):
     opencode_pick = str(next(
         i for i, (app, _, _) in enumerate(clilauncher.AGENTS, 3) if app == "opencode"
     ))
-    assert quit_after(opencode_pick) == 0
-    assert "cannot launch opencode" in capsys.readouterr().out
+    # A missing harness offers its installer first; declining continues to
+    # the warning, and the final "0" from quit_after quits the menu.
+    assert quit_after(opencode_pick, "n") == 0
+    out = capsys.readouterr().out
+    assert "Launch OpenCode is not installed" in out
+    assert "install skipped" in out
+    assert "cannot launch opencode" in out
 
 
 def test_menu_marks_missing_agents(monkeypatch, quit_after, capsys):
@@ -159,6 +164,154 @@ def test_menu_marks_missing_agents(monkeypatch, quit_after, capsys):
     quit_after("0")
     out = capsys.readouterr().out
     assert "[not installed]" in out
+
+
+def test_missing_agent_install_then_launches(monkeypatch, capsys):
+    from tokirecur import clilauncher as cl
+    from tokirecur import harness_install
+
+    state = {"installed": False}
+
+    def availability(launch):
+        if launch.key == "opencode" and not state["installed"]:
+            return "opencode not installed"
+        return None
+
+    monkeypatch.setattr(cl, "_availability_reason", availability)
+    monkeypatch.setattr(cl, "_active_spec", _stub_spec)
+    monkeypatch.setattr("tokirecur.ctl.daemon_reachable", lambda spec: True)
+    monkeypatch.setattr(cl, "_find_binary", lambda name: "/tmp/bin/opencode")
+    monkeypatch.setattr("builtins.input", lambda _: "y")
+    captured = {}
+
+    class FakeProc:
+        pid = 99
+
+    monkeypatch.setattr(
+        cl.subprocess, "Popen",
+        lambda argv, **kw: (captured.update(argv=argv), FakeProc())[1],
+    )
+    installs = []
+
+    def fake_install(key, **kw):
+        installs.append(key)
+        on_output = kw.get("on_output")
+        if on_output:
+            on_output("downloading OpenCode")
+        state["installed"] = True
+        return harness_install.InstallResult(
+            key, "OpenCode", ok=True,
+            message="Installed OpenCode to /tmp/bin/opencode",
+            binary_path="/tmp/bin/opencode",
+        )
+
+    monkeypatch.setattr(harness_install, "install_harness", fake_install)
+    cl._launch_agent("opencode")
+    out = capsys.readouterr().out
+    assert installs == ["opencode"]
+    assert "Official source: https://opencode.ai/docs/" in out
+    assert "curl -fsSL https://opencode.ai/v2/install | bash" in out
+    assert "downloading OpenCode" in out
+    assert "Installed OpenCode" in out
+    assert "launching opencode" in out
+    assert captured["argv"] == ["/tmp/bin/opencode"]
+
+
+def test_missing_agent_install_failure_does_not_launch(monkeypatch, capsys):
+    from tokirecur import clilauncher as cl
+    from tokirecur import harness_install
+
+    monkeypatch.setattr(cl, "_availability_reason", lambda launch: "opencode not installed")
+    monkeypatch.setattr("builtins.input", lambda _: "y")
+    popen = []
+    monkeypatch.setattr(cl.subprocess, "Popen", lambda *a, **kw: popen.append(a))
+    monkeypatch.setattr(
+        harness_install, "install_harness",
+        lambda key, **kw: harness_install.InstallResult(
+            key, "OpenCode", ok=False,
+            message="OpenCode installer failed: network unreachable",
+        ),
+    )
+    cl._launch_agent("opencode")
+    out = capsys.readouterr().out
+    assert "network unreachable" in out
+    assert "cannot launch opencode" in out
+    assert popen == []
+
+
+def test_pool_install_requires_explicit_eula_acceptance(monkeypatch, capsys):
+    from tokirecur import clilauncher as cl
+    from tokirecur import harness_install
+
+    monkeypatch.setattr(cl, "_availability_reason", lambda launch: "pool not installed")
+    monkeypatch.setattr("builtins.input", lambda _: "n")
+    called = []
+    monkeypatch.setattr(
+        harness_install, "install_harness",
+        lambda *a, **kw: called.append(1),
+    )
+    cl._launch_agent("pool")
+    out = capsys.readouterr().out
+    assert "https://poolside.ai/eula" in out
+    assert "Installing requires accepting the EULA" in out
+    assert "install skipped" in out
+    assert called == []
+
+
+def test_manual_desktop_app_explains_and_never_prompts(monkeypatch, capsys):
+    from tokirecur import clilauncher as cl
+    from tokirecur import harness_install
+
+    monkeypatch.setattr(cl, "_availability_reason", lambda launch: "tokirecur not installed")
+    monkeypatch.setattr(
+        "builtins.input",
+        lambda _: (_ for _ in ()).throw(AssertionError("should not prompt")),
+    )
+    monkeypatch.setattr(
+        harness_install, "install_harness",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not install")),
+    )
+    cl._launch_agent("tokirecur")
+    out = capsys.readouterr().out
+    assert "TokiRecur Desktop is a separate app" in out
+    assert "cannot launch tokirecur" in out
+
+
+def test_dsh_missing_profile_explains_instead_of_reinstalling(monkeypatch, capsys):
+    from tokirecur import clilauncher as cl
+    from tokirecur import harness_install
+
+    monkeypatch.setattr(
+        cl, "_availability_reason",
+        lambda launch: "required profile not installed" if launch.key == "dsh" else None,
+    )
+    monkeypatch.setattr(cl, "_find_binary", lambda name: "/usr/bin/dsh")
+    monkeypatch.setattr(
+        harness_install, "install_harness",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not reinstall")),
+    )
+    cl._launch_agent("dsh")
+    out = capsys.readouterr().out
+    assert "not a built-in tui profile" in out
+    assert "cannot launch dsh" in out
+
+
+def test_menu_refreshes_install_marker_after_agent_attempt(monkeypatch, capsys):
+    from tokirecur import clilauncher as cl
+
+    state = {"installed": False}
+    monkeypatch.setattr(cl, "_agent_available", lambda app: state["installed"])
+    monkeypatch.setattr(cl, "_launch_agent", lambda app: state.update(installed=True))
+
+    opencode_pick = str(next(
+        i for i, (app, _, _) in enumerate(cl.AGENTS, 3) if app == "opencode"
+    ))
+    answers = iter([opencode_pick, "0"])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    assert cl.run_cli_launcher() == 0
+    out = capsys.readouterr().out
+    second_menu = out.split("toki launcher")[-1]
+    assert "[not installed]" not in second_menu
 
 
 def _stub_spec():
@@ -318,9 +471,12 @@ def test_agent_launch_cmd_wrapper(monkeypatch, capsys):
     monkeypatch.setattr(cl.subprocess, "Popen", fake_popen)
     cl._launch_agent("opencode")
     # cmd.exe may be resolved to its full path; what matters is that the
-    # .cmd shim is launched through cmd.exe and not directly.
-    assert captured["argv"][0].lower().endswith("cmd.exe")
-    assert captured["argv"][1:] == ["/c", r"C:\npm\opencode.cmd"]
+    # .cmd shim is launched through one properly quoted cmd /c line.
+    command = captured["argv"]
+    assert isinstance(command, str)
+    assert "cmd.exe" in command.lower()
+    assert r"C:\npm\opencode.cmd" in command
+    assert "/d /s /v:off /c" in command
     assert "pid 4242" in capsys.readouterr().out
 
 

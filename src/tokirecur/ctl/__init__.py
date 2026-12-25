@@ -84,6 +84,17 @@ from ..model_hub import (
 
 logger = logging.getLogger(__name__)
 
+
+def _loopback_get(url: str, **kwargs: Any):
+    kwargs.setdefault("trust_env", False)
+    return httpx.get(url, **kwargs)
+
+
+def _loopback_post(url: str, **kwargs: Any):
+    kwargs.setdefault("trust_env", False)
+    return httpx.post(url, **kwargs)
+
+
 def _writable_dir(parent: Path, name: str) -> Path:
     """Return ``parent/name`` if it (or a creatable parent) is writable
     by the current user; otherwise return a macOS-native fallback.
@@ -481,6 +492,16 @@ class ModelSpec:
     # only (the context window), and client-side caps (e.g. opencode's
     # limit.output) are not always sent as max_tokens. None = no cap.
     max_output_tokens: int | None = None
+    # CUDA multi-GPU placement. Empty values mean auto-plan from the
+    # hardware profile: one card when the model plus KV fits, layer
+    # split proportional to VRAM when it needs the pool. `devices` uses
+    # llama.cpp device names ("CUDA0", "CUDA1") or numeric indices;
+    # `split_mode` is layer/row/none/tensor; `tensor_split` holds
+    # relative proportions; `main_gpu` is llama.cpp's GPU index.
+    devices: list[str] = field(default_factory=list)
+    split_mode: str = ""
+    tensor_split: list[float] = field(default_factory=list)
+    main_gpu: int | None = None
     # Tracks how the spec entered the registry. "default" for the
     # built-in DEFAULT_MODELS (always treated as configured, even when
     # they lack an explicit `binary`); "pulled" for entries created by
@@ -1330,6 +1351,463 @@ def _model_weight_gb(spec: ModelSpec) -> float:
     return total / 1e9
 
 
+# ── CUDA multi-GPU placement ──────────────────────────────────────────
+
+# One GB per GPU is held back for the CUDA context and llama.cpp compute
+# buffers. L4 reports 22566 MiB free (~23.6 GB decimal) at rest, so the
+# usable per-card figure is ~22.6 GB for weights + KV.
+_GPU_RESERVE_GB = 1.0
+_GPU_WEIGHT_OVERHEAD = 1.02
+_SPLIT_MODES = ("layer", "row", "none", "tensor")
+
+
+@dataclass(frozen=True)
+class GpuSlot:
+    """One CUDA-visible GPU as llama.cpp names it (CUDA0, CUDA1, ...)."""
+    name: str
+    label: str
+    vram_gb: float
+    usable_gb: float
+    index: int | None = None
+    uuid: str | None = None
+
+
+@dataclass(frozen=True)
+class GpuPlan:
+    """Result of the multi-GPU placement planner."""
+    mode: str = "cpu"  # cpu | unavailable | single | split | unfit
+    backend: str = ""
+    devices: tuple[str, ...] = ()
+    split_mode: str = ""
+    tensor_split: tuple[float, ...] = ()
+    main_gpu: int | None = None
+    estimated_gb: float = 0.0
+    capacity_gb: float = 0.0
+    explicit: bool = False
+    reason: str = ""
+
+    @property
+    def active(self) -> bool:
+        return self.mode in ("single", "split", "unfit") and bool(self.devices)
+
+    @property
+    def fits(self) -> bool:
+        return self.mode in ("single", "split")
+
+    @property
+    def multi(self) -> bool:
+        return len(self.devices) > 1
+
+
+def _cuda_slots_from_profile(profile: Any) -> list[GpuSlot]:
+    """CUDA device slots from a HardwareProfile, honoring CUDA_VISIBLE_DEVICES."""
+    if profile is None:
+        return []
+    try:
+        from ..hardware import _gpu_eligible
+    except Exception:
+        return []
+    entries: list[tuple[int, int, Any]] = []
+    for pos, gpu in enumerate(getattr(profile, "gpus", []) or []):
+        if getattr(gpu, "vendor", "") != "NVIDIA":
+            continue
+        if not getattr(gpu, "use_for_llm", False) or getattr(gpu, "shared_ram", False):
+            continue
+        try:
+            if not _gpu_eligible(gpu):
+                continue
+        except Exception:
+            continue
+        raw_index = getattr(gpu, "index", None)
+        idx = raw_index if isinstance(raw_index, int) else pos
+        entries.append((idx, pos, gpu))
+    entries.sort(key=lambda item: (item[0], item[1]))
+    slots: list[GpuSlot] = []
+    for pos, (_, _, gpu) in enumerate(entries):
+        total = float(getattr(gpu, "vram_gb", 0.0) or 0.0)
+        free = getattr(gpu, "vram_free_gb", None)
+        base = total
+        if isinstance(free, (int, float)) and free > 0:
+            base = max(total, float(free))
+        usable = max(0.0, base * (1024 ** 3) / 1e9 - _GPU_RESERVE_GB)
+        slots.append(GpuSlot(
+            name=f"CUDA{pos}",
+            label=str(getattr(gpu, "name", "NVIDIA GPU")),
+            vram_gb=total,
+            usable_gb=usable,
+            index=getattr(gpu, "index", None),
+            uuid=getattr(gpu, "uuid", None),
+        ))
+    visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+    if visible is None:
+        return slots
+    tokens = [t.strip() for t in visible.split(",") if t.strip()]
+    if not tokens or tokens == ["-1"]:
+        return []
+    chosen: list[GpuSlot] = []
+    for new_index, token in enumerate(tokens):
+        if token == "-1":
+            continue
+        match: GpuSlot | None = None
+        if token.isdigit():
+            wanted = int(token)
+            match = next((s for s in slots if s.index == wanted), None)
+            if match is None and 0 <= wanted < len(slots):
+                match = slots[wanted]
+        else:
+            low = token.lower()
+            for slot in slots:
+                su = (slot.uuid or "").lower()
+                if su and (su == low or su.startswith(low) or low.startswith(su)):
+                    match = slot
+                    break
+        if match is not None:
+            chosen.append(GpuSlot(
+                name=f"CUDA{new_index}",
+                label=match.label,
+                vram_gb=match.vram_gb,
+                usable_gb=match.usable_gb,
+                index=match.index,
+                uuid=match.uuid,
+            ))
+    return chosen
+
+
+def _current_cuda_slots() -> list[GpuSlot]:
+    """CUDA slots from the cached hardware profile.
+
+    Reads the persisted profile instead of re-enumerating live GPUs so
+    planning/start paths do not spawn nvidia-smi (or other vendor
+    probes) on every call. install-llama and doctor refresh the profile.
+    """
+    if not sys.platform.startswith(("linux", "win")):
+        return []
+    try:
+        from ..hardware import load_profile
+        profile = load_profile()
+    except Exception:
+        return []
+    return _cuda_slots_from_profile(profile)
+
+
+def _requested_gpu_placement(
+    spec: ModelSpec,
+) -> tuple[list[str], str, list[float], int | None]:
+    devices = list(getattr(spec, "devices", []) or [])
+    split = str(getattr(spec, "split_mode", "") or "").strip().lower()
+    tensor = list(getattr(spec, "tensor_split", []) or [])
+    main = getattr(spec, "main_gpu", None)
+    env_dev = os.environ.get("TOKI_CUDA_DEVICES")
+    if env_dev is not None:
+        devices = _normalize_spec_devices(env_dev)
+    env_split = os.environ.get("TOKI_SPLIT_MODE")
+    if env_split is not None:
+        split = env_split.strip().lower()
+    env_tensor = os.environ.get("TOKI_TENSOR_SPLIT")
+    if env_tensor is not None:
+        tensor = _normalize_spec_tensor_split(env_tensor)
+    env_main = os.environ.get("TOKI_MAIN_GPU")
+    if env_main is not None:
+        try:
+            main = int(env_main)
+        except ValueError:
+            pass
+    if split not in _SPLIT_MODES:
+        split = ""
+    return devices, split, tensor, main
+
+
+def _resolve_device_names(
+    raw: list[str], slots: list[GpuSlot],
+) -> tuple[tuple[str, ...], float]:
+    """Map requested device tokens to llama.cpp device names + capacity."""
+    by_name = {slot.name.upper(): slot for slot in slots}
+    by_uuid = {
+        (slot.uuid or "").lower(): slot for slot in slots if slot.uuid
+    }
+    names: list[str] = []
+    capacity = 0.0
+    for token in raw:
+        text = str(token).strip()
+        if not text:
+            continue
+        low = text.lower()
+        slot: GpuSlot | None = None
+        if text.isdigit():
+            name = f"CUDA{text}"
+            slot = by_name.get(name.upper())
+        elif low in by_uuid:
+            slot = by_uuid[low]
+            name = slot.name
+        else:
+            upper = text.upper()
+            if upper.startswith("CUDA"):
+                name = "CUDA" + upper[4:]
+            else:
+                name = text
+            slot = by_name.get(name.upper())
+        if slot is not None:
+            capacity += slot.usable_gb
+        if name not in names:
+            names.append(name)
+    return tuple(names), capacity
+
+
+def _split_fractions(
+    slots: list[GpuSlot], devices: tuple[str, ...],
+) -> tuple[float, ...]:
+    """VRAM-proportional tensor split fractions for the selected devices."""
+    if not devices:
+        return ()
+    by_name = {slot.name: slot for slot in slots}
+    weights = []
+    for name in devices:
+        slot = by_name.get(name)
+        weights.append(slot.usable_gb if slot and slot.usable_gb > 0 else 0.0)
+    total = sum(weights)
+    if total <= 0:
+        equal = round(1.0 / len(devices), 4)
+        return tuple([equal] * len(devices))
+    fractions = [w / total for w in weights]
+    rounded = [round(v, 4) for v in fractions[:-1]]
+    rounded.append(round(max(0.0, 1.0 - sum(rounded)), 4))
+    return tuple(rounded)
+
+
+def _gpu_estimate_gb(
+    spec: ModelSpec, ctx: int, kv: str, parallel: int,
+) -> float:
+    """Estimated VRAM for weights + KV cache at one launch config (GB)."""
+    try:
+        weight_gb = _model_weight_gb(spec)
+    except (AttributeError, FileNotFoundError, OSError, RuntimeError):
+        weight_gb = 0.0
+    kv_gb = 0.0
+    try:
+        cache = _cache_memory_bytes(
+            spec, ctx, kv_type=kv, parallel=max(1, int(parallel or 1)),
+        )
+        if cache:
+            kv_gb = cache / 1e9
+    except Exception:
+        kv_gb = 0.0
+    return max(0.0, weight_gb * _GPU_WEIGHT_OVERHEAD + kv_gb)
+
+
+def plan_gpu_placement(
+    spec: ModelSpec,
+    *,
+    ctx: int | None = None,
+    kv: str | None = None,
+    parallel: int | None = None,
+    binary: str | None = None,
+    enabled: bool | None = None,
+) -> GpuPlan:
+    """Decide which CUDA devices a launch should use and how to split.
+
+    Auto mode uses one GPU when the model + KV fits a single card, and a
+    VRAM-proportional layer split across the visible pool when it does
+    not. Explicit registry/env settings win. A model larger than the
+    whole pool returns ``mode="unfit"`` with a diagnostic; the caller
+    decides whether to refuse or let llama.cpp spill layers to CPU.
+    """
+    if enabled is None:
+        try:
+            ngl = _effective_ngl(spec, binary) if binary else _default_ngl()
+        except Exception:
+            ngl = 0
+        enabled = ngl > 0
+    if not enabled:
+        return GpuPlan(mode="cpu")
+    req_devices, req_split, req_tensor, req_main = _requested_gpu_placement(spec)
+    ctx_val = spec.ctx_size if ctx is None else ctx
+    kv_val = spec.kv if kv is None else kv
+    par_val = getattr(spec, "parallel", 1) if parallel is None else parallel
+    need = _gpu_estimate_gb(spec, ctx_val, kv_val, par_val)
+    slots = _current_cuda_slots()
+    explicit = bool(req_devices)
+
+    if explicit:
+        devices, capacity = _resolve_device_names(req_devices, slots)
+        if not devices:
+            return GpuPlan(mode="unavailable", backend="cuda", explicit=True)
+        if len(devices) == 1:
+            fits = capacity <= 0 or need <= capacity
+            return GpuPlan(
+                mode="single" if fits else "unfit",
+                backend="cuda", devices=devices,
+                main_gpu=req_main, estimated_gb=need,
+                capacity_gb=capacity, explicit=True,
+                reason="" if fits else (
+                    f"model needs ~{need:.1f} GB (weights + KV) but "
+                    f"{devices[0]} holds ~{capacity:.1f} GB usable VRAM"
+                ),
+            )
+        split = req_split or "layer"
+        if split == "none":
+            # split-mode none uses one main GPU; keep the user's device
+            # list but judge fit against the largest selected card.
+            capacity = max(
+                (s.usable_gb for s in slots if s.name in devices), default=capacity,
+            )
+        fractions: tuple[float, ...] = ()
+        if split != "none":
+            if req_tensor and len(req_tensor) == len(devices):
+                fractions = tuple(req_tensor)
+            else:
+                fractions = _split_fractions(slots, devices)
+        fits = capacity <= 0 or need <= capacity
+        reason = "" if fits else (
+            f"model needs ~{need:.1f} GB (weights + KV) but the selected "
+            f"devices {','.join(devices)} hold ~{capacity:.1f} GB usable VRAM"
+        )
+        return GpuPlan(
+            mode="split" if fits else "unfit", backend="cuda",
+            devices=devices, split_mode=split, tensor_split=fractions,
+            main_gpu=req_main, estimated_gb=need, capacity_gb=capacity,
+            explicit=True, reason=reason,
+        )
+
+    if not slots:
+        return GpuPlan(mode="unavailable")
+
+    all_devices = tuple(slot.name for slot in slots)
+    total_capacity = sum(slot.usable_gb for slot in slots)
+
+    if req_split and len(slots) > 1 and req_split != "none":
+        devices = all_devices
+        capacity = total_capacity
+        fractions = (
+            tuple(req_tensor) if req_tensor and len(req_tensor) == len(devices)
+            else _split_fractions(slots, devices)
+        )
+        fits = need <= capacity
+        return GpuPlan(
+            mode="split" if fits else "unfit", backend="cuda",
+            devices=devices, split_mode=req_split, tensor_split=fractions,
+            main_gpu=req_main, estimated_gb=need, capacity_gb=capacity,
+            reason="" if fits else (
+                f"model needs ~{need:.1f} GB (weights + KV) but the "
+                f"{len(slots)}-GPU pool holds ~{capacity:.1f} GB usable VRAM"
+            ),
+        )
+
+    best = max(slots, key=lambda slot: (slot.usable_gb, -slots.index(slot)))
+    if need <= best.usable_gb:
+        return GpuPlan(
+            mode="single", backend="cuda", devices=(best.name,),
+            main_gpu=req_main, estimated_gb=need,
+            capacity_gb=best.usable_gb,
+        )
+    if len(slots) >= 2 and need <= total_capacity:
+        devices = all_devices
+        fractions = (
+            tuple(req_tensor) if req_tensor and len(req_tensor) == len(devices)
+            else _split_fractions(slots, devices)
+        )
+        return GpuPlan(
+            mode="split", backend="cuda", devices=devices,
+            split_mode=req_split or "layer", tensor_split=fractions,
+            main_gpu=req_main, estimated_gb=need, capacity_gb=total_capacity,
+        )
+    devices = all_devices
+    split = req_split or ("layer" if len(devices) > 1 else "")
+    fractions: tuple[float, ...] = ()
+    if len(devices) > 1 and split != "none":
+        fractions = (
+            tuple(req_tensor) if req_tensor and len(req_tensor) == len(devices)
+            else _split_fractions(slots, devices)
+        )
+    reason = (
+        f"model needs ~{need:.1f} GB (weights + KV) but the "
+        f"{len(slots)}-GPU pool holds ~{total_capacity:.1f} GB usable VRAM; "
+        "some layers will spill to CPU or the launch may fail"
+    )
+    return GpuPlan(
+        mode="unfit", backend="cuda", devices=devices,
+        split_mode=split if len(devices) > 1 else "",
+        tensor_split=fractions, main_gpu=req_main,
+        estimated_gb=need, capacity_gb=total_capacity, reason=reason,
+    )
+
+
+def _offload_disabled_by_pin(spec: ModelSpec) -> bool:
+    """True when TOKI_NGL or extra_args explicitly pins zero GPU layers."""
+    raw = os.environ.get("TOKI_NGL")
+    if raw is not None:
+        try:
+            if int(raw) <= 0:
+                return True
+        except ValueError:
+            pass
+    extra = list(getattr(spec, "extra_args", None) or [])
+    for i, arg in enumerate(extra):
+        if arg in ("-ngl", "--n-gpu-layers") and i + 1 < len(extra):
+            try:
+                return int(extra[i + 1]) <= 0
+            except ValueError:
+                return False
+    return False
+
+
+def _gpu_plan_for_launch(
+    spec: ModelSpec,
+    *,
+    ctx: int | None = None,
+    kv: str | None = None,
+    parallel: int | None = None,
+    weight_gb: float | None = None,
+) -> tuple[GpuPlan | None, float]:
+    """Live CUDA placement for fit/RAM planning, or (None, weight).
+
+    Only active for real model files on CUDA-capable hosts; tiny/dummy
+    files in unit tests keep the established RAM-only planner.
+    """
+    if not sys.platform.startswith(("linux", "win")):
+        return None, 0.0
+    if weight_gb is None:
+        try:
+            weight_gb = _model_weight_gb(spec)
+        except (AttributeError, FileNotFoundError, OSError, RuntimeError):
+            weight_gb = 0.0
+    if weight_gb <= 0.01 or _offload_disabled_by_pin(spec):
+        return None, weight_gb
+    if not _current_cuda_slots():
+        return None, weight_gb
+    try:
+        plan = plan_gpu_placement(
+            spec, ctx=ctx, kv=kv, parallel=parallel, enabled=True,
+        )
+    except Exception:
+        return None, weight_gb
+    if not plan.active:
+        return None, weight_gb
+    return plan, weight_gb
+
+
+def _gpu_kv_budget_gb(
+    spec: ModelSpec, weight_gb: float, ctx: int, kv: str, parallel: int,
+) -> float | None:
+    """VRAM budget for KV cache when weights are fully offloaded.
+
+    Returns None when no CUDA placement applies or the weights alone do
+    not fit the pool (hybrid/CPU fallback keeps the RAM budget).
+    """
+    if weight_gb <= 0.01:
+        return None
+    plan, _weight = _gpu_plan_for_launch(
+        spec, ctx=ctx, kv=kv, parallel=parallel, weight_gb=weight_gb,
+    )
+    if plan is None or not plan.active or plan.capacity_gb <= 0:
+        return None
+    used = weight_gb * _GPU_WEIGHT_OVERHEAD
+    if used >= plan.capacity_gb:
+        return None
+    budget = plan.capacity_gb - used
+    budget -= attached_vram_gb(spec, ctx, parallel)
+    return max(0.0, budget)
+
+
 def _model_needs_lazy_load(spec: ModelSpec) -> bool:
     """True when the model carries a tensor too big to keep resident.
 
@@ -1361,6 +1839,7 @@ def _clamp_ctx(spec: ModelSpec, avail_gb: float | None = None,
     overrides = _launch_overrides(spec)
     if overrides is not None:
         return overrides[0]
+    live_budget = avail_gb is None and weight_gb is None
     cap = spec.ctx_size
     model_max = _model_max_ctx(spec)
     if model_max:
@@ -1378,6 +1857,13 @@ def _clamp_ctx(spec: ModelSpec, avail_gb: float | None = None,
             weight_gb = 0.0
     budget = avail_gb - weight_gb * 1.2 - 4.0
     budget -= attached_vram_gb(spec, cap, getattr(spec, "parallel", 1))
+    if live_budget:
+        gpu_budget = _gpu_kv_budget_gb(
+            spec, weight_gb, cap, getattr(spec, "kv", "f16"),
+            getattr(spec, "parallel", 1),
+        )
+        if gpu_budget is not None:
+            budget = gpu_budget
     if not math.isfinite(budget):
         return cap
     return _planned_context(layout, legacy_per_token, cap, budget)
@@ -1399,6 +1885,7 @@ def _fit_plan(spec: ModelSpec, avail_gb: float | None = None,
     overrides = _launch_overrides(spec)
     if overrides is not None:
         return overrides
+    live_budget = avail_gb is None and weight_gb is None
     cap = spec.ctx_size
     model_max = _model_max_ctx(spec)
     if model_max:
@@ -1412,6 +1899,13 @@ def _fit_plan(spec: ModelSpec, avail_gb: float | None = None,
             weight_gb = 0.0
     budget = avail_gb - weight_gb * 1.2 - 4.0
     budget -= attached_vram_gb(spec, cap, getattr(spec, "parallel", 1))
+    if live_budget:
+        gpu_budget = _gpu_kv_budget_gb(
+            spec, weight_gb, cap, getattr(spec, "kv", "f16"),
+            getattr(spec, "parallel", 1),
+        )
+        if gpu_budget is not None:
+            budget = gpu_budget
     layout = _cache_layout(spec)
     legacy_per_token = _kv_bytes_per_token(spec)
     if ((layout is None and legacy_per_token is None)
@@ -1481,12 +1975,48 @@ def _effective_ctx(spec: ModelSpec) -> int:
 def _check_ram(spec: ModelSpec, ctx: int | None = None,
                kv: str | None = None,
                parallel: int | None = None) -> None:
-    """Refuse when one exact launch configuration cannot fit in RAM."""
+    """Refuse when one exact launch configuration cannot fit.
+
+    CPU launches are bounded by available system RAM. When CUDA
+    placement puts the weights and KV cache in GPU VRAM, the VRAM pool
+    is the binding budget and the host guard drops to the small host
+    footprint. Explicitly selected devices that cannot hold the model
+    are refused with a VRAM-specific error.
+    """
     ctx = spec.ctx_size if ctx is None else ctx
     kv = spec.kv if kv is None else kv
     parallel = spec.parallel if parallel is None else parallel
     need = _estimate_need(spec, ctx=ctx, kv=kv, parallel=parallel)
     avail = _available_gb()
+    plan, weight_gb = _gpu_plan_for_launch(
+        spec, ctx=ctx, kv=kv, parallel=parallel,
+    )
+    if plan is not None and plan.active:
+        if (plan.explicit and plan.capacity_gb > 0
+                and plan.estimated_gb > plan.capacity_gb):
+            raise RuntimeError(
+                f"model '{spec.name}' needs ~{plan.estimated_gb:.1f} GB of "
+                f"GPU memory (weights + KV at ctx {ctx}, {kv}, {parallel} "
+                f"slots), but {','.join(plan.devices)} holds only "
+                f"~{plan.capacity_gb:.1f} GB usable VRAM. Use a smaller "
+                "model/context/KV or select more GPUs"
+            )
+        if plan.fits:
+            try:
+                cache = _cache_memory_bytes(
+                    spec, ctx, kv_type=kv, parallel=max(1, int(parallel or 1)),
+                ) or 0.0
+            except Exception:
+                cache = 0.0
+            host_need = min(need, 2.0 + weight_gb * 0.1 + cache / 1e9)
+            if avail < host_need:
+                raise RuntimeError(
+                    f"not enough free RAM to start '{spec.name}': need "
+                    f"~{host_need:.1f} GB (model already fits in GPU VRAM; "
+                    f"this is host memory at ctx {ctx}, {kv}, {parallel} "
+                    f"slots), only {avail:.1f} GB available"
+                )
+            return
     if avail < need:
         raise RuntimeError(
             f"not enough free RAM to start '{spec.name}': need ~{need:.1f} GB "
@@ -1581,6 +2111,40 @@ def _load_registry_yaml(reg: Path) -> dict[str, Any]:
     return data
 
 
+def _normalize_spec_devices(value: Any) -> list[str]:
+    """Normalize a YAML/env device list to plain non-empty tokens."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        tokens = [p.strip() for p in value.replace(";", ",").split(",")]
+    elif isinstance(value, (list, tuple)):
+        tokens = [str(p).strip() for p in value]
+    else:
+        tokens = [str(value).strip()]
+    return [t for t in tokens if t and t.lower() != "none"]
+
+
+def _normalize_spec_tensor_split(value: Any) -> list[float]:
+    """Normalize a YAML/env tensor split to non-negative floats."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        parts: list[Any] = [p.strip() for p in value.replace(";", ",").split(",")]
+    elif isinstance(value, (list, tuple)):
+        parts = list(value)
+    else:
+        parts = [value]
+    out: list[float] = []
+    for part in parts:
+        try:
+            number = float(part)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(number) and number >= 0:
+            out.append(number)
+    return out if any(number > 0 for number in out) else []
+
+
 def _build_spec(m: dict[str, Any]) -> ModelSpec:
     """Build a ModelSpec from a raw registry entry, filling defaults."""
     m = dict(m)
@@ -1594,6 +2158,18 @@ def _build_spec(m: dict[str, Any]) -> ModelSpec:
     m.setdefault("binary", "llama-server")
     m.setdefault("extra_args", [])
     m.setdefault("source", "default")
+    m.setdefault("devices", [])
+    m.setdefault("split_mode", "")
+    m.setdefault("tensor_split", [])
+    m.setdefault("main_gpu", None)
+    m["devices"] = _normalize_spec_devices(m.get("devices"))
+    m["split_mode"] = str(m.get("split_mode") or "").strip().lower()
+    m["tensor_split"] = _normalize_spec_tensor_split(m.get("tensor_split"))
+    try:
+        mg = m.get("main_gpu")
+        m["main_gpu"] = int(mg) if mg not in (None, "") else None
+    except (TypeError, ValueError):
+        m["main_gpu"] = None
     m.setdefault("draft", "")
     m.setdefault("draft_spec_type", "")
     m.setdefault("draft_n_max", 0)
@@ -1602,6 +2178,16 @@ def _build_spec(m: dict[str, Any]) -> ModelSpec:
     m.setdefault("draft_extra_args", [])
     m.setdefault("adapters", [])
     m.setdefault("adapter_mode", "")
+    # YAML 1.1 reads bare `off`/`on` as booleans. The registry accepts
+    # `reasoning: off` (thinking disabled), so normalize booleans back
+    # to their string spelling before they reach the args builder or
+    # the daemon's environment (which requires string values).
+    reasoning = m.get("reasoning", "auto")
+    if isinstance(reasoning, bool):
+        reasoning = "on" if reasoning else "off"
+    elif reasoning is None:
+        reasoning = "auto"
+    m["reasoning"] = str(reasoning).strip().lower() or "auto"
     return ModelSpec(raw=raw, **m)
 
 
@@ -1679,8 +2265,7 @@ def probe_template_caps(spec: ModelSpec) -> dict[str, Any] | None:
     ``None`` when the server could not be asked.
     """
     try:
-        import httpx
-        response = httpx.get(f"{spec.llama_url}/props", timeout=5.0)
+        response = _loopback_get(f"{spec.llama_url}/props", timeout=5.0)
         response.raise_for_status()
         caps = (response.json() or {}).get("chat_template_caps") or {}
     except Exception:
@@ -1701,10 +2286,6 @@ def probe_reasoning_levels(spec: ModelSpec) -> list[str]:
     reaches the effort for.
     """
     levels: list[str] = ["none"]
-    try:
-        import httpx
-    except Exception:
-        return levels
     for level in DEFAULT_EFFORT_LEVELS:
         if level == "none":
             continue
@@ -1716,7 +2297,7 @@ def probe_reasoning_levels(spec: ModelSpec) -> list[str]:
             "reasoning_effort": level,
         }
         try:
-            response = httpx.post(
+            response = _loopback_post(
                 f"{spec.llama_url}/v1/chat/completions",
                 json=payload,
                 timeout=120.0,
@@ -2195,14 +2776,7 @@ def update_spec_field(
 
 def _port_free(port: int) -> bool:
     """True when ``port`` can be bound on 127.0.0.1 (no listener)."""
-    import socket
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            s.bind(("127.0.0.1", port))
-            return True
-        except OSError:
-            return False
+    return winproc.port_free(port)
 
 
 def next_free_ports(specs: list[ModelSpec]) -> tuple[int, int]:
@@ -3415,7 +3989,7 @@ def _wait_for(url: str, timeout: float = 240.0) -> bool:
     started = time.time()
     while time.time() - started < timeout:
         try:
-            r = httpx.get(url, timeout=2.0)
+            r = _loopback_get(url, timeout=2.0)
             if r.status_code < 500:
                 return True
         except Exception:
@@ -3601,7 +4175,7 @@ def _normalised_model_name(name: str) -> str:
 def _served_model_ids(base: str) -> set[str]:
     """The model ids a server on ``base`` says it is serving."""
     try:
-        data = httpx.get(f"{base}/v1/models", timeout=2.0).json()
+        data = _loopback_get(f"{base}/v1/models", timeout=2.0).json()
     except Exception:
         return set()
     ids: set[str] = set()
@@ -3647,11 +4221,11 @@ def llama_reachable(spec: ModelSpec) -> bool:
         # sd-server has no /health; its OpenAI model listing is the
         # liveliness answer.
         try:
-            return httpx.get(f"{spec.llama_url}/v1/models", timeout=2.0).status_code == 200
+            return _loopback_get(f"{spec.llama_url}/v1/models", timeout=2.0).status_code == 200
         except Exception:
             return False
     try:
-        if httpx.get(f"{spec.llama_url}/health", timeout=2.0).status_code != 200:
+        if _loopback_get(f"{spec.llama_url}/health", timeout=2.0).status_code != 200:
             return False
     except Exception:
         return False
@@ -3681,11 +4255,11 @@ def daemon_reachable(spec: ModelSpec) -> bool:
     if token:
         headers = {"Authorization": f"Bearer {token}"}
     try:
-        if httpx.get(
+        if _loopback_get(
             f"{spec.daemon_url}/healthz", timeout=2.0, headers=headers
         ).status_code != 200:
             return False
-        r = httpx.get(
+        r = _loopback_get(
             f"{spec.daemon_url}/v1/health/llama", timeout=2.0, headers=headers
         )
         if r.status_code != 200:
@@ -3705,7 +4279,7 @@ def daemon_reachable(spec: ModelSpec) -> bool:
 def slot_context(spec: ModelSpec) -> int | None:
     """Per-slot context (from /slots) of the model's llama-server."""
     try:
-        r = httpx.get(f"{spec.llama_url}/slots", timeout=3.0)
+        r = _loopback_get(f"{spec.llama_url}/slots", timeout=3.0)
         if r.status_code != 200:
             return None
         slots = r.json()
@@ -3782,35 +4356,15 @@ def _pid_on_port(port: int) -> int | None:
                     pid = int(m.group(1))
                     break
         elif sys.platform == "darwin":
-            out = subprocess.run(
-                ["lsof", "-nP", "-iTCP", f":{port}", "-sTCP:LISTEN"],
-                capture_output=True, text=True, timeout=5.0,
-            ).stdout
-            pid = None
-            for line in out.splitlines()[1:]:
-                parts = line.split()
-                if len(parts) >= 2 and parts[0] != "COMMAND":
-                    try:
-                        pid = int(parts[1])
-                        break
-                    except ValueError:
-                        continue
+            pid = winproc.darwin_lsof_pid(port)
         elif sys.platform.startswith("win"):
-            out = subprocess.run(
-                ["netstat", "-ano", "-p", "TCP"],
-                capture_output=True, text=True, timeout=5.0,
-            ).stdout
-            pid = None
-            for line in out.splitlines():
-                if "LISTENING" not in line:
-                    continue
-                parts = line.split()
-                if len(parts) >= 5 and parts[1].endswith(f":{port}"):
-                    try:
-                        pid = int(parts[-1])
-                        break
-                    except ValueError:
-                        continue
+            if winproc.IS_WINDOWS:
+                pid = winproc.pid_listening_on_port(port)
+            else:
+                # Unit tests on POSIX patch sys.platform to exercise the
+                # netstat fallback; the real Windows path uses the native
+                # GetExtendedTcpTable lookup above.
+                pid = winproc.windows_netstat_pid(port)
         else:
             return None
     except Exception:
@@ -3844,15 +4398,44 @@ def stack_listening(spec: ModelSpec) -> bool:
 
 
 def _gpu_backend_of_process(pid: int) -> str | None:
-    """Which GPU backend a live llama-server has loaded, from /proc.
+    """Which GPU backend a live llama-server has loaded.
 
     Newer llama.cpp builds print their device and offload lines only at
     ``-lv 4``, so a run that is using the GPU can leave a log that looks
     CPU-only — and doctor then tells the user to reinstall a build that
     is already working. The process itself is the evidence: a GPU build
-    dlopens ``libggml-vulkan``/``libggml-cuda``/``libggml-hip``, and its
-    command line still carries a positive ``-ngl``.
+    dlopens ``libggml-vulkan``/``libggml-cuda``/``libggml-hip`` (Linux)
+    or ``libggml-metal`` (macOS), and its command line still carries a
+    positive ``-ngl``.
     """
+    if sys.platform == "darwin":
+        try:
+            command = subprocess.run(
+                ["ps", "-o", "command=", "-p", str(pid)],
+                capture_output=True, text=True, timeout=5.0,
+            ).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if not command:
+            return None
+        match = re.search(
+            r"(?:^|\s)(?:-ngl|--n-gpu-layers)\s+(-?\d+)", command,
+        )
+        ngl = int(match.group(1)) if match else 99
+        if ngl <= 0:
+            return None
+        try:
+            files = subprocess.run(
+                ["lsof", "-p", str(pid), "-Fn"],
+                capture_output=True, text=True, timeout=5.0,
+            ).stdout.lower()
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if "libggml-metal" in files:
+            return "Metal"
+        if "libggml-cpu" in files:
+            return None
+        return None
     if not sys.platform.startswith("linux"):
         return None
     try:
@@ -3890,37 +4473,119 @@ def _gpu_backend_of_process(pid: int) -> str | None:
     return None
 
 
+def _verified_status_pid(pid_file: Path, pid: int | None, label: str) -> int | None:
+    if not pid or not _is_alive(pid):
+        return None
+    try:
+        ok, _ = winproc.verify_identity(pid_file, pid, label)
+    except OSError:
+        return None
+    return pid if ok else None
+
+
 def model_status(spec: ModelSpec) -> dict[str, Any]:
-    lp, dp = llama_pid(spec), daemon_pid(spec)
+    state = spec.state_dir()
+    lp = _verified_status_pid(state / "llama.pid", llama_pid(spec), "llama-server")
+    dp = _verified_status_pid(state / "daemon.pid", daemon_pid(spec), "toki daemon")
     llama_up = llama_reachable(spec)
     daemon_up = daemon_reachable(spec)
     return {
         "name": spec.name,
         "label": spec.label,
         "llama": {
-            "pid": lp if lp and _is_alive(lp) else (_pid_on_port(spec.llama_port) if llama_up else None),
+            "pid": lp if lp else (_pid_on_port(spec.llama_port) if llama_up else None),
             "reachable": llama_up,
             "slot_ctx": slot_context(spec),
         },
         "daemon": {
-            "pid": dp if dp and _is_alive(dp) else (_pid_on_port(spec.daemon_port) if daemon_up else None),
+            "pid": dp if dp else (_pid_on_port(spec.daemon_port) if daemon_up else None),
             "reachable": daemon_up,
         },
         "gguf": spec.gguf,
     }
 
 
-def gpu_state(spec: ModelSpec) -> dict[str, str | None]:
-    """GPU evidence from the model's llama.log.
+def _proc_argv_of_pid(pid: int) -> list[str]:
+    """Command line of a live pid (Linux /proc, macOS ps), best effort."""
+    if sys.platform.startswith("linux"):
+        try:
+            return [
+                part.decode(errors="replace")
+                for part in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+                if part
+            ]
+        except OSError:
+            return []
+    if sys.platform == "darwin":
+        try:
+            out = subprocess.run(
+                ["ps", "-o", "command=", "-p", str(pid)],
+                capture_output=True, text=True, timeout=5.0,
+            ).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return []
+        if not out:
+            return []
+        import shlex
+        try:
+            return shlex.split(out)
+        except ValueError:
+            return out.split()
+    return []
 
-    Returns ``{"backend", "device", "layers"}``; every value is None
-    when the log is missing or shows no GPU. Matches both the classic
-    ``offloaded 34/37 layers to GPU`` line and the modern backend
-    device lines (``- CUDA0 : NVIDIA GeForce GTX 1650 ...``), so the
-    check survives llama.cpp log format churn.
+
+def _argv_flag_value(argv: list[str], flags: tuple[str, ...]) -> str | None:
+    value: str | None = None
+    for i, arg in enumerate(argv):
+        for flag in flags:
+            if arg == flag and i + 1 < len(argv):
+                value = argv[i + 1]
+            elif arg.startswith(flag + "="):
+                value = arg.split("=", 1)[1]
+    return value
+
+
+def _gpu_placement_of_process(pid: int) -> dict[str, Any]:
+    """Placement flags llama-server was actually launched with."""
+    argv = _proc_argv_of_pid(pid)
+    if not argv:
+        return {}
+    out: dict[str, Any] = {}
+    dev_raw = _argv_flag_value(argv, ("--device", "-dev"))
+    if dev_raw is not None:
+        tokens = [t.strip() for t in dev_raw.split(",") if t.strip()]
+        if [t.lower() for t in tokens] == ["none"]:
+            out["devices"] = []
+        elif tokens:
+            out["devices"] = tokens
+    split = _argv_flag_value(argv, ("--split-mode", "-sm"))
+    if split:
+        out["split"] = split.strip().lower()
+    tensor = _argv_flag_value(argv, ("--tensor-split", "-ts"))
+    if tensor:
+        out["tensor_split"] = [t.strip() for t in tensor.split(",") if t.strip()]
+    main = _argv_flag_value(argv, ("--main-gpu", "-mg"))
+    if main is not None:
+        try:
+            out["main_gpu"] = int(main)
+        except ValueError:
+            pass
+    return out
+
+
+def gpu_state(spec: ModelSpec) -> dict[str, Any]:
+    """GPU evidence from the model's llama.log and live process.
+
+    Legacy keys ``backend``, ``device`` and ``layers`` are always
+    present (None when unknown). Multi-GPU runs add ``devices`` (all
+    device tokens, in order), ``split``/``tensor_split``/``main_gpu``
+    from the live launch args, and ``layers_by_device`` when the log
+    records per-layer assignment. The log parser handles both the
+    classic ``offloaded 34/37 layers to GPU`` line and backend device
+    lines; terse builds with no device table fall back to the process
+    argv so placement is still visible.
     """
-    empty: dict[str, str | None] = {"backend": None, "device": None,
-                                    "layers": None}
+    empty: dict[str, Any] = {"backend": None, "device": None, "layers": None}
     # MLX has no llama.cpp log format. If the registry points at the
     # mlx_lm.server entry point, report the backend from the binary
     # build instead of parsing the log.
@@ -3937,45 +4602,116 @@ def gpu_state(spec: ModelSpec) -> dict[str, str | None]:
         pass
 
     log = spec.state_dir() / "llama.log"
-    if not log.exists():
-        return empty
-    try:
-        text = log.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return empty
-    result = dict(empty)
-    for line in text.splitlines():
-        m = re.search(r"offloaded\s+(\d+)\s*/\s*(\d+)\s+layers to GPU", line)
-        if m:
-            result["layers"] = f"{m.group(1)}/{m.group(2)}"
-        # "- CUDA0 : NVIDIA GeForce GTX 1650 (sm_75, 4096 MiB)" etc.
-        # Older builds wrote "CUDA0 : ..." without the leading dash.
-        # system_info lines also mention backends but only as flags
-        # ("CUDA0 : NO_VMM = 1") — never a device; skip them.
-        if "system_info" in line:
-            continue
-        m = re.search(
-            r"(?:-\s+)?(CUDA\d+|ROCm\d+|Vulkan\d+|Metal|MTL\d+|"
-            r"SYCL\d+|OPENVINO\d+)\s*:\s*(.+?)\s*$",
-            line,
-        )
-        if m:
-            name = m.group(1)
-            backend = name.rstrip("0123456789")
-            # llama.cpp names the Metal device MTL0; report the backend
-            # as Metal so the launcher and doctor use one spelling.
-            result["backend"] = "Metal" if backend == "MTL" else backend
-            # Intel device names contain "(R)"/"(TM)"; strip only the
-            # trailing memory parenthetical, not the vendor marks.
-            result["device"] = re.sub(
-                r"\s*\([^()]*\)\s*$", "", m.group(2).strip(),
-            ).strip()
+    text: str | None = None
+    if log.exists():
+        try:
+            text = log.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            text = None
+    if text is not None:
+        # llama.log is appended across restarts. Only the newest run describes
+        # the live server: a previous Metal/GPU run must not make a CPU-only
+        # restart look GPU-offloaded. Logs without the startup marker (tests
+        # and terse builds) are parsed whole.
+        marker = text.rfind("llama_server: initializing")
+        if marker != -1:
+            text = text[marker:]
+    result: dict[str, Any] = dict(empty)
+    devices: list[str] = []
+    display_by_token: dict[str, str] = {}
+    layer_sets: dict[str, set[int]] = {}
+    if text is not None:
+        for line in text.splitlines():
+            m = re.search(r"offloaded\s+(\d+)\s*/\s*(\d+)\s+layers to GPU", line)
+            if m:
+                result["layers"] = f"{m.group(1)}/{m.group(2)}"
+            # "- CUDA0 : NVIDIA GeForce GTX 1650 (sm_75, 4096 MiB)" etc.
+            # Older builds wrote "CUDA0 : ..." without the leading dash.
+            # system_info lines also mention backends but only as flags
+            # ("CUDA0 : NO_VMM = 1") — never a device; skip them.
+            if "system_info" in line:
+                continue
+            m = re.search(
+                r"(?:-\s+)?(CUDA\d+|ROCm\d+|Vulkan\d+|Metal|MTL\d+|"
+                r"SYCL\d+|OPENVINO\d+)\s*:\s*(.+?)\s*$",
+                line,
+            )
+            if m:
+                token = m.group(1)
+                rest = m.group(2).strip()
+                if re.match(r"(?i)(NO_VMM|VMM|visible|type|name)\s*=", rest):
+                    continue
+                backend = token.rstrip("0123456789")
+                if result["backend"] is None:
+                    # llama.cpp names the Metal device MTL0; report the
+                    # backend as Metal so launcher and doctor agree.
+                    result["backend"] = "Metal" if backend == "MTL" else backend
+                if token not in devices:
+                    devices.append(token)
+                display = re.sub(r"\s*\([^()]*\)\s*$", "", rest).strip()
+                if display and token not in display_by_token:
+                    display_by_token[token] = display
+            # llama.cpp 1.2/1.3 at -lv 3 logs offload only as the layer
+            # assignment warning, with no device_info table:
+            #   "resolve_fused_ops: layer 0 is assigned to device MTL0 ..."
+            if "assigned to device" in line:
+                assign = re.search(
+                    r"assigned to device\s+(MTL\d+|CUDA\d+|ROCm\d+|Vulkan\d+|"
+                    r"SYCL\d+|OPENVINO\d+)\b",
+                    line,
+                )
+                if assign:
+                    token = assign.group(1)
+                    backend = token.rstrip("0123456789")
+                    if result["backend"] is None:
+                        result["backend"] = "Metal" if backend == "MTL" else backend
+                    if token not in devices:
+                        devices.append(token)
+                    lm = re.search(
+                        r"layer\s+(\d+)\s+is\s+assigned\s+to\s+device", line,
+                    )
+                    if lm:
+                        layer_sets.setdefault(token, set()).add(int(lm.group(1)))
     if result["backend"] is None:
         pid = _pid_on_port(spec.llama_port)
         if pid:
             backend = _gpu_backend_of_process(pid)
             if backend:
                 result["backend"] = backend
+    if devices:
+        result["devices"] = devices
+        if result["device"] is None:
+            # Display the first device's human name when the log had one;
+            # otherwise keep device None and let `devices` speak.
+            result["device"] = display_by_token.get(devices[0])
+    if layer_sets:
+        result["layers_by_device"] = {
+            token: len(layers) for token, layers in layer_sets.items()
+        }
+
+    # Terse logs (b13710 at -lv 3) have no device table: read placement
+    # from the live process argv, where --device/--split-mode always live.
+    pid = _pid_on_port(spec.llama_port)
+    placement = _gpu_placement_of_process(pid) if pid else {}
+    proc_devices = placement.get("devices")
+    if isinstance(proc_devices, list) and proc_devices:
+        if not devices:
+            devices = list(proc_devices)
+            result["devices"] = devices
+            if result["backend"] is None:
+                prefix = devices[0].rstrip("0123456789")
+                result["backend"] = "Metal" if prefix == "MTL" else prefix
+        elif len(proc_devices) > len(devices):
+            result["devices"] = list(proc_devices)
+    if placement.get("split") and result.get("devices"):
+        result["split"] = placement["split"]
+    if placement.get("tensor_split") and result.get("devices"):
+        result["tensor_split"] = placement["tensor_split"]
+    if placement.get("main_gpu") is not None:
+        result["main_gpu"] = placement["main_gpu"]
+    if not result.get("devices"):
+        for extra in ("devices", "split", "tensor_split", "main_gpu"):
+            result.pop(extra, None)
     return result
 
 
@@ -4338,6 +5074,7 @@ def _binary_supports(binary: str, flag: str) -> bool:
         for probe in (
             "--slot-save-path", "--alias", "--reasoning",
             "--mlock", "--load-mode", "--device", "--lazy-mode",
+            "--split-mode", "--tensor-split", "--main-gpu", "--rpc",
         ):
             if probe in text:
                 found.add(probe)
@@ -4585,6 +5322,44 @@ def _llama_args(spec: ModelSpec, ctx_override: int | None = None,
         # --device none is the only way to tell that fitter "no GPU".
         args += ["--device", "none"]
 
+    # Multi-GPU CUDA placement: select the card(s) and split the work
+    # before any other tuning flag. Registry extra_args still win: a
+    # pinned flag is never duplicated here.
+    if not cpu_mode:
+        placement = plan_gpu_placement(
+            spec, ctx=ctx, kv=kv, parallel=parallel, binary=binary,
+            enabled=True,
+        )
+        if placement.reason and placement.mode == "unfit":
+            logger.warning("%s: %s", spec.name, placement.reason)
+
+        def _pinned(*flags: str) -> bool:
+            return any(
+                arg in flags or any(arg.startswith(flag + "=") for flag in flags)
+                for arg in spec.extra_args
+            )
+
+        if placement.active and _binary_supports(binary, "--device"):
+            if placement.devices and not _pinned("--device", "-dev"):
+                args += ["--device", ",".join(placement.devices)]
+            if (len(placement.devices) > 1 and placement.split_mode
+                    and not _pinned("--split-mode", "-sm")
+                    and _binary_supports(binary, "--split-mode")):
+                args += ["--split-mode", placement.split_mode]
+            if (len(placement.devices) > 1 and placement.tensor_split
+                    and placement.split_mode != "none"
+                    and not _pinned("--tensor-split", "-ts")
+                    and _binary_supports(binary, "--tensor-split")):
+                rendered = ",".join(
+                    (f"{value:.4f}".rstrip("0").rstrip(".") or "0")
+                    for value in placement.tensor_split
+                )
+                args += ["--tensor-split", rendered]
+            if (placement.main_gpu is not None
+                    and not _pinned("--main-gpu", "-mg")
+                    and _binary_supports(binary, "--main-gpu")):
+                args += ["--main-gpu", str(placement.main_gpu)]
+
     # CPU-mode tuning: when no GPU is in play, use every physical core,
     # plus mlock and batch sizes. None of these are useful on GPU paths
     # — the GPU does the matmul, not the CPU. Thread count is recomputed
@@ -4733,12 +5508,21 @@ def _log_tail(path: Path, n: int = 40) -> str:
         return "(log unavailable)"
 
 
-def _healing_hint_for_log(log_path: Path, service: str) -> str:
+def _healing_hint_for_log(log_path: Path, service: str,
+                          returncode: int | None = None) -> str:
     """Extra hint appended to a startup failure. Inspects the log tail
     for known self-healable patterns (tensor mismatch, OOM, port busy)
     and for GPU/backend mismatches via diagnose.hint."""
     tail = _log_tail(log_path).lower()
     hints: list[str] = []
+    if returncode is not None and winproc.is_dll_not_found_exit(returncode):
+        try:
+            from ..diagnose import windows_dll_load_failure_hint
+            hint = windows_dll_load_failure_hint(returncode)
+        except Exception:
+            hint = None
+        if hint:
+            hints.append(f"hint: {hint}")
     if "wrong number of tensors" in tail or "done_getting_tensors" in tail:
         hints.append(
             "hint: GGUF tensor count mismatch — file was quantized with a "
@@ -4789,14 +5573,14 @@ def _wait_healthy(url: str, proc: subprocess.Popen | None, log_path: Path,
     foreign_since: float | None = None
     while time.time() - started < timeout:
         if proc is not None and proc.poll() is not None:
-            extra = _healing_hint_for_log(log_path, service)
+            extra = _healing_hint_for_log(log_path, service, proc.returncode)
             raise RuntimeError(
                 f"{service} exited during startup (exit code {proc.returncode}); "
                 f"last lines of {log_path}:\n{_log_tail(log_path)}\n"
                 + (extra or "")
             )
         try:
-            r = httpx.get(url, timeout=2.0)
+            r = _loopback_get(url, timeout=2.0)
             if r.status_code < 500:
                 # llama-server /health answers {"status":"ok"}; the
                 # daemon healthz answers {"ok":true} or similar JSON.
@@ -4834,7 +5618,8 @@ def _wait_healthy(url: str, proc: subprocess.Popen | None, log_path: Path,
         except Exception:
             foreign_since = None
         time.sleep(0.5)
-    extra = _healing_hint_for_log(log_path, service)
+    dead_code = proc.poll() if proc is not None else None
+    extra = _healing_hint_for_log(log_path, service, dead_code)
     raise RuntimeError(
         f"{service} did not become healthy within {timeout:.0f}s; "
         f"last lines of {log_path}:\n{_log_tail(log_path)}\n"
@@ -4851,7 +5636,7 @@ def _real_slot_ctx(url: str) -> int | None:
     the single source of truth.
     """
     try:
-        r = httpx.get(f"{url}/slots", timeout=3.0)
+        r = _loopback_get(f"{url}/slots", timeout=3.0)
         r.raise_for_status()
         ctxs = [int(s.get("n_ctx", 0)) for s in r.json() if s.get("n_ctx")]
         return min(ctxs) if ctxs else None
@@ -4867,7 +5652,7 @@ def _real_slot_count(url: str) -> int | None:
     must never round-robin onto a slot that doesn't exist (400s).
     """
     try:
-        r = httpx.get(f"{url}/slots", timeout=3.0)
+        r = _loopback_get(f"{url}/slots", timeout=3.0)
         r.raise_for_status()
         slots = r.json()
         return len(slots) if isinstance(slots, list) else None
@@ -4901,7 +5686,7 @@ def _takeover_stale_daemon(spec: ModelSpec) -> None:
         _stop_pidfile(spec.state_dir() / "daemon.pid")
         return
     try:
-        r = httpx.get(f"{spec.daemon_url}/healthz", timeout=2.0)
+        r = _loopback_get(f"{spec.daemon_url}/healthz", timeout=2.0)
         is_daemon = r.status_code == 200
     except Exception:
         is_daemon = False
@@ -5027,15 +5812,15 @@ def start_model(spec: ModelSpec, wait: bool = True) -> None:
         if llama_reachable(spec):
             return
         args = _sd_args(spec)
-        log = open(state / "llama.log", "ab")
-        proc = subprocess.Popen(
-            args,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
-            **_detach_kwargs(),
-        )
-        (state / "llama.pid").write_text(str(proc.pid), encoding="utf-8")
+        with open(state / "llama.log", "ab") as log:
+            proc = subprocess.Popen(
+                args,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                **_detach_kwargs(),
+            )
+        winproc.write_pidfile(state / "llama.pid", proc.pid, "sd-server")
         logger.info("%s: sd-server started (pid=%d)", spec.name, proc.pid)
         if wait:
             _wait_healthy(
@@ -5088,16 +5873,16 @@ def start_model(spec: ModelSpec, wait: bool = True) -> None:
             _effective_ngl(spec, binary),
             strict=True,
         )
-        log = open(state / "llama.log", "ab")
-        proc = subprocess.Popen(
-            args,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
-            **_detach_kwargs(),
-            env=_llama_spawn_env(spec),
-        )
-        (state / "llama.pid").write_text(str(proc.pid), encoding="utf-8")
+        with open(state / "llama.log", "ab") as log:
+            proc = subprocess.Popen(
+                args,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                **_detach_kwargs(),
+                env=_llama_spawn_env(spec),
+            )
+        winproc.write_pidfile(state / "llama.pid", proc.pid, "llama-server")
         logger.info("%s: llama-server started (pid=%d)", spec.name, proc.pid)
         if wait:
             _wait_healthy(
@@ -5136,7 +5921,6 @@ def start_model(spec: ModelSpec, wait: bool = True) -> None:
         effective = launched_ctx or _real_slot_ctx(spec.llama_url) or _effective_ctx(spec)
         real_slots = _real_slot_count(spec.llama_url)
         slots = real_slots if real_slots else spec.parallel
-        log = open(state / "daemon.log", "ab")
         env = {
             **os.environ,
             "TOKI_BACKEND_URL": spec.llama_url,
@@ -5149,22 +5933,23 @@ def start_model(spec: ModelSpec, wait: bool = True) -> None:
         }
         if spec.max_output_tokens:
             env["TOKI_MAX_OUTPUT_TOKENS"] = str(spec.max_output_tokens)
-        proc = subprocess.Popen(
-            [
-                sys.executable, "-m", "uvicorn",
-                "tokirecur.api.app:create_app_from_env",
-                "--factory",
-                "--host", "127.0.0.1",
-                "--port", str(spec.daemon_port),
-                "--log-level", "info",
-            ],
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
-            env=env,
-            **_detach_kwargs(),
-        )
-        (state / "daemon.pid").write_text(str(proc.pid), encoding="utf-8")
+        with open(state / "daemon.log", "ab") as log:
+            proc = subprocess.Popen(
+                [
+                    sys.executable, "-m", "uvicorn",
+                    "tokirecur.api.app:create_app_from_env",
+                    "--factory",
+                    "--host", "127.0.0.1",
+                    "--port", str(spec.daemon_port),
+                    "--log-level", "info",
+                ],
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                env=env,
+                **_detach_kwargs(),
+            )
+        winproc.write_pidfile(state / "daemon.pid", proc.pid, "toki daemon")
         logger.info("%s: daemon started (pid=%d)", spec.name, proc.pid)
         if wait:
             _wait_healthy(
@@ -5174,50 +5959,53 @@ def start_model(spec: ModelSpec, wait: bool = True) -> None:
 
 
 def _signal_proc(pid: int, sig: int) -> None:
-    """Send ``sig`` to the process — to its whole process group on POSIX,
-    and to the single process on Windows (where ``os.killpg`` does not
-    exist and the pid is the only handle we have)."""
-    if hasattr(os, "killpg") and hasattr(os, "getpgid"):
-        try:
-            os.killpg(os.getpgid(pid), sig)
-            return
-        except OSError:
-            pass
-    try:
-        os.kill(pid, sig)
-    except OSError:
-        pass
+    """Signal/terminate a pid; Windows has no SIGTERM, so use taskkill /T."""
+    if winproc.IS_WINDOWS:
+        force = sig == getattr(signal, "SIGKILL", None)
+        winproc.terminate_process_tree(pid, force=force)
+        return
+    winproc.signal_pid(pid, sig)
 
 
 def _hard_kill(pid: int) -> None:
-    """Best-effort hard kill: ``taskkill /F`` on Windows (where Python's
-    ``signal`` module has no SIGKILL), ``os.kill(SIGKILL)`` on POSIX."""
-    if os.name == "nt":
-        try:
-            subprocess.run(
-                ["taskkill", "/pid", str(pid), "/f"],
-                capture_output=True, text=True, timeout=10,
-            )
-        except (OSError, subprocess.SubprocessError):
-            pass
+    """Best-effort hard kill: ``taskkill /F /T`` on Windows, SIGKILL on POSIX."""
+    if winproc.IS_WINDOWS:
+        winproc.terminate_process_tree(pid, force=True)
         return
     _signal_proc(pid, signal.SIGKILL)
 
 
-def _stop_pidfile(path: Path, grace: float = 8.0) -> bool:
+def _stop_pidfile(path: Path, grace: float = 8.0, label: str = "") -> bool:
     pid = _read_pid(path)
-    if pid is None or not _is_alive(pid):
-        path.unlink(missing_ok=True)
+    if pid is None:
+        winproc.clear_pidfile(path)
         return False
+    if not _is_alive(pid):
+        winproc.clear_pidfile(path)
+        return False
+    ok, reason = winproc.verify_identity(path, pid, label)
+    if not ok:
+        logger.warning(
+            "refusing to stop %s pid %d: %s", path.name, pid, reason,
+        )
+        winproc.clear_pidfile(path)
+        return False
+    if winproc.IS_WINDOWS:
+        # taskkill /T without /F cannot stop most console children; keep
+        # the graceful attempt bounded so restart stays responsive.
+        grace = min(grace, 2.0)
     _signal_proc(pid, signal.SIGTERM)
     deadline = time.time() + grace
     while time.time() < deadline:
         if not _is_alive(pid):
-            path.unlink(missing_ok=True)
+            winproc.clear_pidfile(path)
             return True
-        time.sleep(0.2)
+        time.sleep(0.1)
     _hard_kill(pid)
-    path.unlink(missing_ok=True)
+    if not winproc.wait_for_exit(pid, 5.0):
+        logger.error("%s: pid %d is still alive after force-kill", path.name, pid)
+        return False
+    winproc.clear_pidfile(path)
     return True
 
 
@@ -5226,21 +6014,41 @@ def stop_model(spec: ModelSpec, force: bool = False) -> None:
     file), only stop it when `force` is set (kills whatever listens on
     the ports)."""
     state = spec.state_dir()
-    _stop_pidfile(state / "llama.pid")
-    _stop_pidfile(state / "daemon.pid")
+    stopped = _stop_pidfile(state / "llama.pid", label="llama-server")
+    stopped = _stop_pidfile(state / "daemon.pid", label="toki daemon") or stopped
     (state / "effective_ctx.txt").unlink(missing_ok=True)
     if force:
         for port in (spec.llama_port, spec.daemon_port):
             pid = _pid_on_port(port)
-            if pid:
-                try:
-                    os.kill(pid, signal.SIGTERM)
-                except OSError:
-                    pass
+            if not pid:
+                continue
+            if winproc.IS_WINDOWS:
+                winproc.terminate_process_tree(pid, force=True)
+                winproc.wait_for_exit(pid, 5.0)
+            else:
+                _signal_proc(pid, signal.SIGTERM)
+                if not winproc.wait_for_exit(pid, 3.0):
+                    _hard_kill(pid)
+                    winproc.wait_for_exit(pid, 2.0)
+            stopped = True
     elif llama_reachable(spec) or daemon_reachable(spec):
         raise RuntimeError(
             f"stack for '{spec.name}' is running but was not started by `toki model`; "
             f"pass --force to stop whatever listens on :{spec.llama_port}/:{spec.daemon_port}"
+        )
+    if stopped or force:
+        deadline = time.time() + 5.0
+        while time.time() < deadline:
+            if _port_free(spec.llama_port) and _port_free(spec.daemon_port):
+                return
+            time.sleep(0.1)
+        busy = [
+            str(port)
+            for port in (spec.llama_port, spec.daemon_port)
+            if not _port_free(port)
+        ]
+        raise RuntimeError(
+            f"stopped '{spec.name}' but port(s) {', '.join(busy)} are still in use"
         )
 
 

@@ -117,6 +117,40 @@ def test_gpu_hardware_none(monkeypatch):
     assert hw["backend"] is None
 
 
+def test_gpu_hardware_macos_reports_paravirt_and_unified_memory(monkeypatch):
+    from tokirecur import hardware
+
+    gpu = hardware.GPUProfile(
+        vendor="Apple", name="AppleParavirtGPU", vram_gb=24.0,
+        driver=None, vulkan_score=0.95, shared_ram=True,
+        use_for_llm=True, reason="Apple Paravirtual GPU — unified memory; Metal backend",
+    )
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(hardware, "_enumerate_gpus_macos", lambda: [gpu])
+    monkeypatch.setattr(hardware, "_total_ram_gb", lambda: 24.0)
+    hw = diagnose.gpu_hardware()
+    assert hw["backend"] == "Metal"
+    assert hw["name"] == "AppleParavirtGPU"
+    assert hw["vram"] == "24 GB unified memory"
+
+
+def test_hardware_command_reports_macos_total_ram(monkeypatch):
+    from click.testing import CliRunner
+
+    from tokirecur import cli, ctl, hardware
+
+    class FakeProfile:
+        gpus = []
+
+    monkeypatch.setattr(hardware, "_total_ram_gb", lambda: 24.0)
+    monkeypatch.setattr(hardware, "profile_box", lambda force=False: FakeProfile())
+    monkeypatch.setattr(ctl, "_available_gb", lambda: 19.0)
+    monkeypatch.setattr(ctl, "load_registry", lambda: [])
+    result = CliRunner().invoke(cli.cli, ["hardware"])
+    assert result.exit_code == 0, result.output
+    assert "RAM 24 GB total, 19 GB available" in result.output
+
+
 def test_driver_version_parses(monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda _: "/usr/bin/nvidia-smi")
     monkeypatch.setattr(diagnose, "_run", lambda argv, timeout=5.0: "461.40")
@@ -714,6 +748,71 @@ def test_gpu_state_modern_metal(iso_env):
     assert st["device"] == "Apple M2"
 
 
+def test_gpu_state_ignores_previous_run_gpu_lines(iso_env):
+    """A CPU-only restart after a Metal run must not read the old offload."""
+    spec = _spec(iso_env)
+    d = _log_dir(spec, iso_env)
+    (d / "llama.log").write_text(
+        "0.00.018.919 I srv  llama_server: initializing ...\n"
+        "0.00.843.955 W resolve_fused_ops: layer 0 is assigned to device MTL0\n"
+        "0.01.891.601 I srv  server_on_li: listening\n"
+        "0.00.015.000 I srv  llama_server: initializing ...\n"
+        "0.00.030.000 I cmn  llama threadpool init\n"
+        "0.01.100.000 I srv  server_on_li: listening\n"
+    )
+    st = ctl.gpu_state(spec)
+    assert st["backend"] is None
+
+
+def test_gpu_state_new_llama_assigned_to_device_line(iso_env):
+    """llama.cpp 1.2/1.3 at -lv 3 only logs the layer assignment warning."""
+    spec = _spec(iso_env)
+    d = _log_dir(spec, iso_env)
+    (d / "llama.log").write_text(
+        "0.00.037.344 I srv load_model: loading model 'x.gguf'\n"
+        "0.00.843.955 W resolve_fused_ops: layer 0 is assigned to device "
+        "MTL0 but Flash Attention is assigned to device CPU "
+        "(usually due to missing support)\n"
+        "0.00.843.964 W resolve_fused_ops: Flash Attention not supported, "
+        "set to disabled\n"
+    )
+    st = ctl.gpu_state(spec)
+    assert st["backend"] == "Metal"
+
+
+def test_gpu_backend_of_process_darwin_uses_ps_and_lsof(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(ctl.sys, "platform", "darwin")
+    calls = []
+
+    def fake_run(argv, **kwargs):
+        calls.append(argv)
+        if argv[0] == "ps":
+            return SimpleNamespace(
+                stdout="/x/bin/llama-server -ngl 99 --port 8088\n",
+                returncode=0,
+            )
+        return SimpleNamespace(
+            stdout="p123\nn.../libggml-metal.1.dylib\nn.../libggml-cpu.1.dylib\n",
+            returncode=0,
+        )
+
+    monkeypatch.setattr(ctl.subprocess, "run", fake_run)
+    assert ctl._gpu_backend_of_process(4242) == "Metal"
+    assert any(argv[0] == "ps" for argv in calls)
+    assert any(argv[0] == "lsof" for argv in calls)
+
+    calls.clear()
+    monkeypatch.setattr(
+        ctl.subprocess, "run",
+        lambda argv, **kw: SimpleNamespace(
+            stdout="/x/bin/llama-server -ngl 0 --port 8088\n", returncode=0,
+        ),
+    )
+    assert ctl._gpu_backend_of_process(4242) is None
+
+
 @pytest.mark.skipif(sys.platform != "darwin", reason="the Metal build is macOS")
 def test_binary_backend_macos_metal(monkeypatch, tmp_path):
     exe = tmp_path / "llama-server"
@@ -839,3 +938,83 @@ def test_hint_accepts_the_spec_it_is_asked_about(monkeypatch, iso_env):
     monkeypatch.setattr(diagnose, "binary_backend", lambda b: "CPU")
     lines = diagnose.hint({"backend": "CUDA"}, spec)
     assert any("install-llama --backend cuda" in line for line in lines)
+
+
+def test_gpu_hardware_windows_basic_display_adapter_is_named(monkeypatch):
+    monkeypatch.setattr(diagnose.winproc, "IS_WINDOWS", True)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(diagnose.shutil, "which", lambda _: None)
+    monkeypatch.setattr(diagnose.os.path, "exists", lambda _: False)
+    monkeypatch.setattr(
+        "tokirecur.hardware._enumerate_gpus_windows", lambda: [],
+    )
+    monkeypatch.setattr(
+        diagnose, "_windows_display_adapter_names",
+        lambda: ["Microsoft Basic Display Adapter"],
+    )
+    hw = diagnose.gpu_hardware()
+    assert hw["backend"] is None
+    assert hw["name"] == "Microsoft Basic Display Adapter"
+
+    monkeypatch.setattr(diagnose, "msvc_runtime_missing", lambda *a, **kw: [])
+    monkeypatch.setattr(
+        diagnose, "installed_build",
+        lambda: {"state_bin": None, "registry": []},
+    )
+    monkeypatch.setattr(diagnose, "_active_spec", lambda: None)
+    out = diagnose.run()
+    assert "gpu: Microsoft Basic Display Adapter (CPU-only" in out
+    assert "vc++ runtime: present" in out
+
+
+def test_msvc_runtime_missing_checks_dlls_in_search_dirs(tmp_path):
+    assert diagnose.msvc_runtime_missing(dirs=[tmp_path]) == list(
+        diagnose._MSVC_RUNTIME_DLLS
+    )
+    for name in diagnose._MSVC_RUNTIME_DLLS:
+        (tmp_path / name).write_bytes(b"stub")
+    assert diagnose.msvc_runtime_missing(dirs=[tmp_path]) == []
+    (tmp_path / "msvcp140.dll").unlink()
+    assert diagnose.msvc_runtime_missing(dirs=[tmp_path]) == ["msvcp140.dll"]
+
+
+def test_windows_dll_load_failure_hint_names_runtime_and_link(monkeypatch):
+    monkeypatch.setattr(diagnose.winproc, "IS_WINDOWS", True)
+    monkeypatch.setattr(diagnose.platform, "machine", lambda: "AMD64")
+    monkeypatch.setattr(
+        diagnose, "msvc_runtime_missing",
+        lambda binary=None: ["vcruntime140.dll", "msvcp140.dll"],
+    )
+    hint = diagnose.windows_dll_load_failure_hint(3221225781)
+    assert hint is not None
+    assert "vcruntime140.dll" in hint
+    assert "msvcp140.dll" in hint
+    assert "vc_redist.x64.exe" in hint
+    assert "0xC0000135" in hint
+    assert diagnose.windows_dll_load_failure_hint(3221225781) is not None
+    assert diagnose.windows_dll_load_failure_hint(-1073741515) is not None
+    assert diagnose.windows_dll_load_failure_hint(1) is None
+    monkeypatch.setattr(diagnose.winproc, "IS_WINDOWS", False)
+    assert diagnose.windows_dll_load_failure_hint(3221225781) is None
+
+
+def test_doctor_reports_missing_vc_runtime(monkeypatch):
+    monkeypatch.setattr(diagnose.winproc, "IS_WINDOWS", True)
+    monkeypatch.setattr(diagnose, "gpu_hardware", lambda: {
+        "backend": None, "name": None, "vram": None, "driver": None,
+    })
+    monkeypatch.setattr(
+        diagnose, "installed_build",
+        lambda: {"state_bin": None, "registry": []},
+    )
+    monkeypatch.setattr(diagnose, "_active_spec", lambda: None)
+    monkeypatch.setattr(
+        diagnose, "msvc_runtime_missing", lambda *a, **kw: ["vcruntime140.dll"],
+    )
+    monkeypatch.setattr(
+        diagnose, "msvc_runtime_download_url",
+        lambda: "https://aka.ms/vs/17/release/vc_redist.x64.exe",
+    )
+    out = diagnose.run()
+    assert "vc++ runtime: missing vcruntime140.dll" in out
+    assert "https://aka.ms/vs/17/release/vc_redist.x64.exe" in out

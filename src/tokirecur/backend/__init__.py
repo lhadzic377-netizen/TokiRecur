@@ -290,7 +290,7 @@ class LlamaServerBackend(LlamaBackend):
         self.base_url = base_url.rstrip("/")
         self.cache_dir = Path(cache_dir) if cache_dir else None
         self.timeout = float(timeout) if timeout else backend_timeout()
-        self._client = httpx.Client(timeout=self.timeout)
+        self._client = httpx.Client(timeout=self.timeout, trust_env=False)
         # The streaming path's client, created on first use and kept:
         # a new client per request meant a new TCP connection per
         # request, and the keep-alive that would have made the second
@@ -301,7 +301,8 @@ class LlamaServerBackend(LlamaBackend):
         """The shared client the streaming path uses."""
         if self._async_client is None:
             self._async_client = httpx.AsyncClient(
-                timeout=httpx.Timeout(self.timeout, connect=10.0)
+                timeout=httpx.Timeout(self.timeout, connect=10.0),
+                trust_env=False,
             )
         return self._async_client
 
@@ -1037,6 +1038,7 @@ class LlamaServerBackend(LlamaBackend):
             try:
                 async with httpx.AsyncClient(
                         timeout=httpx.Timeout(self.timeout, connect=10.0),
+                        trust_env=False,
                 ) as client:
                     async with client.stream(
                         "POST",

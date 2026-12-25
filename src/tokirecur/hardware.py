@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -45,10 +46,13 @@ logger = logging.getLogger(__name__)
 # the SYCL build, and AMD/Intel VRAM comes from the 64-bit driver
 # registry value instead of WMI's 4 GB-capped AdapterRAM. The cached
 # recommendation must be rebuilt, not reused.
-PROFILE_VERSION = 6
+PROFILE_VERSION = 7
 # 6: a UMA AMD carve (0.5 GB on a Strix Halo) is judged on the
 # system pool, not on the reserved slice — profiles written by
 # 5 carry the slice and would keep recommending CPU.
+# 7: multi-GPU identity and placement data (index, UUID, free VRAM,
+# compute capability, PCI bus, NVLink/topology); a profile from 6 has
+# no per-device identities for multi-GPU planning or reporting.
 # Cache the profile for 30 days; after that, re-profile.
 # How long a cached hardware profile is trusted before re-profiling.
 # TOKI_PROFILE_TTL (seconds) overrides. 30 days is long because the
@@ -378,11 +382,13 @@ def _cpu_topology_macos() -> CPUProfile:
                 eff_count = int(r.stdout.strip())
         except Exception:
             pass
-        if perf_count is not None:
+        if perf_count is not None and perf_count > 0:
             eff_count = eff_count or 0
             # Efficiency cores start after the performance cores on
             # Apple SoCs (per Apple's published topology).
+            p_ids = list(range(perf_count))
             e_ids = list(range(perf_count, perf_count + eff_count))
+            logical_cores = max(logical_cores, perf_count + eff_count)
             # No per-core frequency reads on macOS; encode the P/E
             # split as synthetic max-freq values (arbitrary units).
             # The freq-tier filter in effective_cpu_threads compares
@@ -485,6 +491,148 @@ class GPUProfile:
     shared_ram: bool
     use_for_llm: bool
     reason: str
+    # Multi-GPU identity. Defaults keep older callers/tests that build a
+    # GPUProfile from the original eight fields working unchanged.
+    index: int | None = None
+    uuid: str | None = None
+    vram_free_gb: float | None = None
+    compute_capability: str | None = None
+    pci_bus: str | None = None
+    nvlink: bool | None = None
+    topology: str | None = None
+
+
+def _parse_mib_value(text: str) -> float | None:
+    """Parse a nvidia-smi memory cell (MiB or bare nounits number) to GiB."""
+    raw = (text or "").strip()
+    if not raw or raw.upper() == "[N/A]":
+        return None
+    raw = re.sub(r"(?i)\s*mib\s*$", "", raw).strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        return None
+    if value < 0 or not math.isfinite(value):
+        return None
+    return value / 1024.0
+
+
+def _nvidia_smi_raw(args: list[str], timeout: float = 5.0) -> tuple[bool, str]:
+    exe = shutil.which("nvidia-smi") or "nvidia-smi"
+    try:
+        r = subprocess.run(
+            [exe, *args], capture_output=True, text=True, timeout=timeout,
+        )
+        return (
+            getattr(r, "returncode", 1) == 0,
+            (getattr(r, "stdout", "") or "").strip(),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False, ""
+
+
+def _parse_nvidia_smi_rows(text: str) -> list[GPUProfile]:
+    """Parse nvidia-smi --query-gpu CSV rows, extended or legacy.
+
+    Extended rows: index, name, uuid, total, free, driver, compute_cap,
+    [pci_bus]. Legacy rows: name, total, [driver]. Rows that are not
+    GPU data (headers, warnings, [N/A]) are ignored instead of turning
+    into a bogus GPU.
+    """
+    out: list[GPUProfile] = []
+    for line in (text or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        parts = [p.strip() for p in line.split(",")]
+        idx = len(out)
+        uuid = free_gb = cc = pci = None
+        if len(parts) >= 7 and parts[0].isdigit():
+            idx = int(parts[0])
+            name = parts[1]
+            raw_uuid = parts[2]
+            uuid = raw_uuid if raw_uuid and raw_uuid.upper() != "[N/A]" else None
+            total = _parse_mib_value(parts[3])
+            free_gb = _parse_mib_value(parts[4])
+            raw_driver = parts[5]
+            driver = raw_driver if raw_driver and raw_driver.upper() != "[N/A]" else None
+            raw_cc = parts[6]
+            cc = raw_cc if raw_cc and raw_cc.upper() != "[N/A]" else None
+            if len(parts) > 7 and parts[7] and parts[7].upper() != "[N/A]":
+                pci = parts[7]
+        elif len(parts) >= 2:
+            name = parts[0]
+            total = _parse_mib_value(parts[1])
+            raw_driver = parts[2] if len(parts) > 2 else ""
+            driver = raw_driver if raw_driver and raw_driver.upper() != "[N/A]" else None
+        else:
+            continue
+        if not name or total is None:
+            continue
+        out.append(GPUProfile(
+            vendor="NVIDIA", name=name, vram_gb=total, driver=driver,
+            vulkan_score=1.0, shared_ram=False,
+            use_for_llm=total >= 4,
+            reason=f"{total:.1f} GB VRAM" if total < 4 else "discrete GPU",
+            index=idx, uuid=uuid, vram_free_gb=free_gb,
+            compute_capability=cc, pci_bus=pci,
+        ))
+    return out
+
+
+def _annotate_nvidia_topology(gpus: list[GPUProfile]) -> None:
+    """Fill NVLink/topology facts for multi-GPU NVIDIA hosts.
+
+    nvidia-smi topo -m does not work in every sandbox (gVisor returns
+    "Failed to run topology matrix"), and PCI bus ids can be [N/A].
+    That is missing evidence, not an error: record topology as unknown.
+    """
+    ok, out = _nvidia_smi_raw(["nvlink", "-s"])
+    if ok and out:
+        current: GPUProfile | None = None
+        for line in out.splitlines():
+            m = re.match(r"\s*GPU\s+(\d+)\s*:", line)
+            if m:
+                wanted = int(m.group(1))
+                current = next(
+                    (g for i, g in enumerate(gpus)
+                     if (g.index if g.index is not None else i) == wanted),
+                    None,
+                )
+                continue
+            if current is None:
+                continue
+            low = line.lower()
+            if "does not have or support nvlink" in low or "not supported" in low:
+                current.nvlink = False
+            elif re.search(r"\bLink\s+\d+", line):
+                current.nvlink = True
+    ok, topo = _nvidia_smi_raw(["topo", "-m"])
+    if not ok or not topo or "Failed to run topology" in topo:
+        for g in gpus:
+            g.topology = "unknown (nvidia-smi topo unavailable)"
+        return
+    cells: set[str] = set()
+    for line in topo.splitlines():
+        m = re.match(r"\s*GPU(\d+)\s+(.*)", line)
+        if not m:
+            continue
+        tokens = m.group(2).split()
+        if len(tokens) < len(gpus):
+            continue
+        for j, tok in enumerate(tokens[:len(gpus)]):
+            if j != int(m.group(1)) and tok != "X":
+                cells.add(tok)
+    if not cells:
+        summary = "unknown"
+    elif any(tok.startswith("NV") for tok in cells):
+        summary = "NVLink"
+    elif any(tok in ("SYS", "NODE") for tok in cells):
+        summary = "PCIe/system interconnect"
+    else:
+        summary = "PCIe"
+    for g in gpus:
+        g.topology = summary
 
 
 def enumerate_gpus() -> list[GPUProfile]:
@@ -505,26 +653,24 @@ def _enumerate_gpus_linux() -> list[GPUProfile]:
     # below picks up the card via /sys/class/drm and reads VRAM from
     # mem_info_vram_total.
     if shutil.which("nvidia-smi"):
-        try:
-            r = subprocess.run(
-                ["nvidia-smi", "--query-gpu=name,memory.total,driver_version",
-                 "--format=csv,noheader,nounits"],
-                capture_output=True, text=True, timeout=5,
-            )
-            if r.returncode == 0:
-                for line in r.stdout.splitlines():
-                    parts = [p.strip() for p in line.split(",")]
-                    if len(parts) >= 2 and parts[1].rstrip("MiB").strip().isdigit():
-                        vram = int(parts[1].rstrip("MiB").strip()) / 1024
-                        out.append(GPUProfile(
-                            vendor="NVIDIA", name=parts[0],
-                            vram_gb=vram, driver=parts[2] if len(parts) > 2 else None,
-                            vulkan_score=1.0, shared_ram=False,
-                            use_for_llm=vram >= 4,
-                            reason=f"{vram:.1f} GB VRAM" if vram < 4 else "discrete GPU",
-                        ))
-        except Exception:
-            pass
+        extended = [
+            "--query-gpu=index,name,uuid,memory.total,memory.free,"
+            "driver_version,compute_cap,pci.bus_id",
+            "--format=csv,noheader,nounits",
+        ]
+        legacy = [
+            "--query-gpu=name,memory.total,driver_version",
+            "--format=csv,noheader,nounits",
+        ]
+        ok, text = _nvidia_smi_raw(extended)
+        rows = _parse_nvidia_smi_rows(text) if ok else []
+        if not rows:
+            # Older drivers reject compute_cap; fall back to the basic query.
+            ok, text = _nvidia_smi_raw(legacy)
+            rows = _parse_nvidia_smi_rows(text) if ok else []
+        if len(rows) >= 2:
+            _annotate_nvidia_topology(rows)
+        out.extend(rows)
 
     # AMD discrete: rocm-smi. Two rocm-smi calls — one for product
     # name, one for VRAM. Without VRAM, the vram_gb >= 4 gate in
@@ -681,32 +827,72 @@ def _scan_pci_gpus(drm_root: Path, already: list[GPUProfile]) -> list[GPUProfile
     return found
 
 
-def _enumerate_gpus_macos() -> list[GPUProfile]:
-    out = []
+def _macos_gpu_names() -> list[str]:
+    """GPU names from system_profiler, then ioreg/Apple Silicon fallback.
+
+    ``system_profiler SPDisplaysDataType`` returns nothing on headless
+    Macs and virtual machines even though Metal enumerates a real device
+    (``AppleParavirtGPU`` on an Apple VM). Without a fallback the
+    hardware profile reported no GPU and recommended the CPU build on a
+    machine whose Metal device works.
+    """
+    names: list[str] = []
     try:
         r = subprocess.run(
             ["system_profiler", "SPDisplaysDataType"],
             capture_output=True, text=True, timeout=8,
         )
         if r.returncode == 0:
-            text = r.stdout
-            # Look for "Chipset Model: Apple M2" or similar.
-            for m in re.finditer(r"Chipset Model:\s*(.+)", text):
-                name = m.group(1).strip()
-                # Apple Silicon GPUs are unified memory: the GPU can
-                # use the full system-RAM pool, exactly like AMD UMA.
-                # sysctl hw.memsize is the whole-pool figure; report
-                # it so the vram_gb >= 4 gate and the KV budget
-                # recognise the GPU as usable on any Mac.
-                vram = _total_ram_gb()
-                out.append(GPUProfile(
-                    vendor="Apple", name=name, vram_gb=vram,
-                    driver=None, vulkan_score=0.95, shared_ram=True,
-                    use_for_llm=vram >= 4,
-                    reason="Apple Silicon unified memory; Metal backend",
-                ))
-    except Exception:
+            for match in re.finditer(r"Chipset Model:\s*(.+)", r.stdout):
+                name = match.group(1).strip()
+                if name and name not in names:
+                    names.append(name)
+    except (OSError, subprocess.SubprocessError):
         pass
+    if names:
+        return names
+    try:
+        r = subprocess.run(
+            ["ioreg", "-rd1", "-c", "AppleParavirtGPU"],
+            capture_output=True, text=True, timeout=5,
+        )
+        text = (r.stdout or "") if r.returncode == 0 else ""
+        if "AppleParavirtGPU" in text or "AppleParavirtGPUMetalIOGPUFamily" in text:
+            return ["AppleParavirtGPU"]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        r = subprocess.run(
+            ["sysctl", "-n", "machdep.cpu.brand_string"],
+            capture_output=True, text=True, timeout=2,
+        )
+        brand = r.stdout.strip() if r.returncode == 0 else ""
+        if "Apple" in brand:
+            return [brand]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return []
+
+
+def _enumerate_gpus_macos() -> list[GPUProfile]:
+    out = []
+    vram = _total_ram_gb()
+    for name in _macos_gpu_names():
+        # Apple Silicon GPUs are unified memory: the GPU can use the
+        # full system-RAM pool, exactly like AMD UMA. sysctl hw.memsize
+        # is the whole-pool figure; report it so the vram_gb >= 4 gate
+        # and the KV budget recognise the GPU as usable on any Mac.
+        reason = (
+            "Apple Paravirtual GPU — unified memory; Metal backend"
+            if name == "AppleParavirtGPU"
+            else "Apple Silicon unified memory; Metal backend"
+        )
+        out.append(GPUProfile(
+            vendor="Apple", name=name, vram_gb=vram,
+            driver=None, vulkan_score=0.95, shared_ram=True,
+            use_for_llm=vram >= 4,
+            reason=reason,
+        ))
     return out
 
 
@@ -1057,7 +1243,7 @@ def profile_box(force: bool = False) -> HardwareProfile:
     if cached is not None and cached.is_fresh() \
             and cached.schema_version == PROFILE_VERSION:
         live_gpus = enumerate_gpus()
-        if live_gpus == cached.gpus:
+        if _same_gpu_set(live_gpus, cached.gpus):
             return cached
         logger.info("hardware profile gpus changed %r -> %r — re-profiling",
                     [g.name for g in cached.gpus], [g.name for g in live_gpus])
@@ -1156,6 +1342,44 @@ def _gpu_eligible(gpu: GPUProfile) -> bool:
     if gpu.vendor == "Intel":
         return not gpu.shared_ram
     return True
+
+
+def usable_gpus(gpus: list[GPUProfile]) -> list[GPUProfile]:
+    """Eligible GPUs, discrete first, then most VRAM, then lowest index."""
+    eligible = [g for g in gpus if _gpu_eligible(g)]
+    eligible.sort(key=lambda g: (
+        g.shared_ram, -g.vram_gb,
+        g.index if g.index is not None else 1 << 30,
+    ))
+    return eligible
+
+
+def total_vram_gb(gpus: list[GPUProfile]) -> float:
+    """Combined usable VRAM for a GPU pool (GiB).
+
+    Shared-memory GPUs (Apple/AMD UMA/iGPU) draw from the same pool as
+    the CPU, so they are only used when there is no discrete GPU to sum.
+    """
+    eligible = usable_gpus(gpus)
+    discrete = [g for g in eligible if not g.shared_ram]
+    pool = discrete or eligible
+    return sum(g.vram_gb for g in pool)
+
+
+def _same_gpu_set(a: list[GPUProfile], b: list[GPUProfile]) -> bool:
+    """Stable GPU identity for the profile cache.
+
+    Free VRAM changes as models start and stop; treating it as a cache
+    miss would re-profile and rewrite hardware.json on every command.
+    """
+    def ident(gpus: list[GPUProfile]) -> list[tuple]:
+        return [
+            (g.vendor, g.name, round(g.vram_gb, 3), g.driver, g.index, g.uuid,
+             g.compute_capability, g.pci_bus, g.shared_ram, g.use_for_llm,
+             g.reason, g.nvlink, g.topology)
+            for g in gpus
+        ]
+    return ident(a) == ident(b)
 
 
 def _pick_backend(cpu: CPUProfile, gpus: list[GPUProfile],
@@ -1277,6 +1501,13 @@ def _from_dict(data: dict) -> HardwareProfile:
             shared_ram=g.get("shared_ram", False),
             use_for_llm=g.get("use_for_llm", True),
             reason=g.get("reason", ""),
+            index=g.get("index"),
+            uuid=g.get("uuid"),
+            vram_free_gb=g.get("vram_free_gb"),
+            compute_capability=g.get("compute_capability"),
+            pci_bus=g.get("pci_bus"),
+            nvlink=g.get("nvlink"),
+            topology=g.get("topology"),
         ))
     benches = {}
     for k, v in (data.get("benchmarks") or {}).items():

@@ -20,6 +20,17 @@ _HOP_HEADERS = {
     b"connection", b"keep-alive", b"proxy-authenticate", b"proxy-authorization",
     b"proxy-connection", b"te", b"trailer", b"transfer-encoding", b"upgrade",
 }
+# Client/proxy forwarding headers must not reach the loopback daemon: the
+# daemon trusts loopback connections and reads X-Forwarded-For when deciding
+# whether a request is local, while this gateway is the authenticated public
+# boundary. Forwarding them made every tunnel request look non-local to a
+# daemon without a configured auth token (and let the public client claim any
+# source address).
+_FORWARDED_HEADERS = {
+    b"forwarded", b"x-forwarded-for", b"x-forwarded-host", b"x-forwarded-proto",
+    b"x-forwarded-port", b"x-forwarded-prefix", b"x-real-ip",
+    b"cf-connecting-ip", b"true-client-ip",
+}
 _READ_ROUTES = {"/v1/models", "/v1beta/models"}
 _POST_ROUTES = {
     "/v1/completions", "/v1/chat/completions", "/v1/responses", "/v1/responses/input_tokens",
@@ -126,7 +137,7 @@ class PublicGateway:
         url = self._origin.copy_with(raw_path=path)
         headers = _end_to_end_headers(
             request.headers.raw,
-            _AUTH_HEADERS | {b"host", b"cookie", b"expect"},
+            _AUTH_HEADERS | {b"host", b"cookie", b"expect"} | _FORWARDED_HEADERS,
         )
         if self._daemon_auth:
             headers.append((b"authorization", self._daemon_auth))

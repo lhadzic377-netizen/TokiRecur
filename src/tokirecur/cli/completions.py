@@ -110,7 +110,7 @@ def completion_once(
         started = time.perf_counter()
         try:
             r = httpx.post(f"{base_url}/v1/chat/completions", json=payload,
-                           timeout=timeout, headers=_auth_headers())
+                           timeout=timeout, headers=_auth_headers(), trust_env=False)
             r.raise_for_status()
             body = r.json()
             cache = body.get("cache") or {}
@@ -150,7 +150,7 @@ def completion_once(
     started = time.perf_counter()
     try:
         r = httpx.post(f"{base_url}/v1/chat/completions", json=payload,
-                       timeout=timeout, headers=_auth_headers())
+                       timeout=timeout, headers=_auth_headers(), trust_env=False)
         r.raise_for_status()
         body = r.json()
         elapsed_ms = (time.perf_counter() - started) * 1000.0

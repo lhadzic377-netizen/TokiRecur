@@ -30,6 +30,7 @@ def _make_client(base_url: str, auth_token: str | None):
         base_url=base_url.rstrip("/"),
         timeout=httpx.Timeout(180.0, connect=5.0),
         headers=headers,
+        trust_env=False,
     )
 
 

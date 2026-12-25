@@ -189,65 +189,20 @@ async def test_the_chat_widgets_wear_the_palette():
     app = TokiApp()
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        sidebar = app.query_one("#sidebar")
+        from textual.widgets import Static
+
+        sidebar = app.query_one("#sidebar", Static)
         background = str(sidebar.styles.background)
         assert background != "Color(0, 0, 0)"
 
 
-def test_default_and_light_come_from_the_generated_tokens():
-    from tokirecur.tui import palette
-
-    assert art.THEMES["default"] == palette.DEFAULT_PALETTE
-    assert art.THEMES["light"] == palette.LIGHT_PALETTE
-    assert art.DEFAULT_PALETTE == palette.DEFAULT_PALETTE
-    # The client-brand themes are untouched.
-    assert art.THEMES["claude"]["YELLOW"] == "#d97757"
-
-
-def test_light_is_a_light_textual_theme_and_the_rest_are_dark(monkeypatch):
-    monkeypatch.setenv("TOKI_THEME", "light")
-    theme = art.textual_theme()
-    assert theme.dark is False
-    assert theme.background == "#ffffff"
-    assert theme.name == "toki-light"
-    for name in ("default", "claude", "gta6"):
-        monkeypatch.setenv("TOKI_THEME", name)
-        assert art.textual_theme().dark is True
-
-
-def test_tonal_steps_come_from_the_tokens_and_are_derived_for_brand_themes(monkeypatch):
-    from tokirecur.tui import palette
-
-    monkeypatch.setenv("TOKI_THEME", "default")
-    assert art.tone("field") == palette.DARK["bg.input"]
-    assert art.tone("block") == palette.DARK["bg.raised2"]
-    monkeypatch.setenv("TOKI_THEME", "light")
-    assert art.tone("field") == palette.LIGHT["bg.input"]
-    monkeypatch.setenv("TOKI_THEME", "claude")
-    pal = art.palette()
-    field, block = art.tone("field"), art.tone("block")
-    assert pal["SURFACE"] != field != block
-    # The composer is the brightest surface, the block sits between.
-
-    def lum(colour: str) -> int:
-        return sum(int(colour[i:i + 2], 16) for i in (1, 3, 5))
-
-    assert lum(pal["BG"]) < lum(pal["SURFACE"]) < lum(block) < lum(field)
-
-
-@pytest.mark.asyncio
-async def test_light_chat_app_resolves_its_variables_from_the_light_palette(
-    monkeypatch, tmp_path,
-):
-    from tokirecur.tui.app import TokiApp
-
-    monkeypatch.setenv("TOKI_THEME", "light")
-    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
-    app = TokiApp(model="m")
-    async with app.run_test(size=(120, 30)) as pilot:
-        await pilot.pause()
-        variables = app.get_css_variables()
-        assert _same_colour(variables["background"], "#ffffff")
-        assert _same_colour(variables["field"], "#f0f0ee")
-        assert _same_colour(variables["muted"], "#5e5e5e")
-        assert _same_colour(str(app.query_one("#composer").styles.background.hex[:7]), "#f0f0ee")
+def test_old_house_ui_is_the_default_theme(monkeypatch, tmp_path):
+    """The classic single-column house style is the default UI in 0.6."""
+    monkeypatch.delenv("TOKI_THEME", raising=False)
+    monkeypatch.setenv("TOKI_THEME_FILE", str(tmp_path / "missing-theme"))
+    assert art.DEFAULT_THEME == "default"
+    assert art._active_theme_name() == "default"
+    assert art.DEFAULT_PALETTE["BG"] == "#000000"
+    assert art.DEFAULT_PALETTE["YELLOW"] == "#ffd60a"
+    assert art.THEMES["default"] == art.DEFAULT_PALETTE
+    assert "light" not in art.THEMES

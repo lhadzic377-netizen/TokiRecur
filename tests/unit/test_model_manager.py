@@ -1943,7 +1943,12 @@ def test_llama_args_gpu_mode_does_not_disable_devices(seeded_env, monkeypatch):
     monkeypatch.setenv("TOKI_NGL", "99")
     monkeypatch.setattr(ctl, "_binary_supports", lambda b, f: True)
     args = ctl._llama_args(_ngl_spec(seeded_env))
-    assert "--device" not in args
+    # On a CUDA box the planner may select a real device (e.g. --device
+    # CUDA0); GPU mode must never emit the CPU-only `--device none`.
+    if "--device" in args:
+        assert args[args.index("--device") + 1] != "none"
+    else:
+        assert "--device" not in args
 
 
 def test_llama_args_ngl_skipped_when_pinned_in_extra_args(seeded_env):
@@ -3765,8 +3770,9 @@ def test_wait_healthy_fails_fast_on_foreign_service(monkeypatch, tmp_path):
         status_code = 200
         text = "<html><body>Jenkins</body></html>"
 
-    def fake_get(url, timeout=None):
+    def fake_get(url, timeout=None, **kwargs):
         calls["n"] += 1
+        assert kwargs.get("trust_env") is False
         return FakeResp()
 
     monkeypatch.setattr(_httpx, "get", fake_get)
@@ -4434,3 +4440,26 @@ def test_pull_reuses_completed_revision_and_refuses_changes(env, hf):
     with pytest.raises(ValueError, match="different source"):
         ctl.pull_model("acme/My-Model-GGUF", "mymodel")
     assert len(hf["downloads"]) == 1
+
+
+def test_registry_reasoning_yaml_boolean_is_normalized(monkeypatch, tmp_path):
+    """PyYAML 1.1 parses bare off/on as bools; the spec must stay a string."""
+    import yaml
+
+    reg = tmp_path / "models.yaml"
+    base = dict(ctl.DEFAULT_MODELS[0])
+    models = []
+    for name, value in (("off-model", False), ("on-model", True), ("auto-model", "auto")):
+        entry = dict(base)
+        entry["name"] = name
+        entry["reasoning"] = value
+        models.append(entry)
+    reg.write_text(yaml.safe_dump({"models": models}, sort_keys=False))
+    monkeypatch.setattr(ctl, "DEFAULT_REGISTRY", reg)
+    monkeypatch.setenv("TOKI_MODEL_REGISTRY", str(reg))
+    ctl.invalidate_registry_cache()
+    specs = {s.name: s for s in ctl.load_registry(reg)}
+    assert specs["off-model"].reasoning == "off"
+    assert specs["on-model"].reasoning == "on"
+    assert specs["auto-model"].reasoning == "auto"
+    assert all(isinstance(s.reasoning, str) for s in specs.values())

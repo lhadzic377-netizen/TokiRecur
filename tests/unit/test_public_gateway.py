@@ -98,6 +98,35 @@ def test_each_public_api_streams_without_forwarding_public_or_client_secrets(
     ))
 
 
+def test_gateway_strips_client_forwarding_headers_before_the_daemon(origin, gateway):
+    client, _ = gateway
+    _, calls, release = origin
+    release.set()
+    response = client.post(
+        "/v1/chat/completions",
+        headers={
+            "x-api-key": PUBLIC,
+            "X-Forwarded-For": "203.0.113.9",
+            "X-Forwarded-Proto": "https",
+            "X-Forwarded-Host": "example.invalid",
+            "Forwarded": "for=203.0.113.9",
+            "X-Real-IP": "203.0.113.9",
+            "CF-Connecting-IP": "203.0.113.9",
+        },
+        content=b'{"stream":true}',
+    )
+    assert response.status_code == 200
+    assert response.content == b"data: one\n\ndata: two\n\n"
+    _, headers, _ = calls[0]
+    headers = httpx.Headers(headers)
+    for name in (
+        "x-forwarded-for", "x-forwarded-proto", "x-forwarded-host",
+        "forwarded", "x-real-ip", "cf-connecting-ip",
+    ):
+        assert name not in headers
+    assert headers["authorization"] == f"Bearer {LOCAL}"
+
+
 def test_gateway_refuses_local_key_and_admin_routes_and_revokes_old_key(origin, gateway):
     client, relay = gateway
     _, calls, _ = origin

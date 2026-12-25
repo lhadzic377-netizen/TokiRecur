@@ -649,9 +649,38 @@ def test_cpu_topology_macos_sets_freq_tiers_from_perflevel(monkeypatch):
     cpu = hardware._cpu_topology_macos()
     assert cpu.vendor == "Apple"
     assert cpu.physical_cores == 10
+    assert cpu.p_core_ids == list(range(8))
     assert cpu.e_core_ids == [8, 9]
     assert cpu.core_max_freqs_mhz == [1000.0] * 8 + [650.0] * 2
     assert hardware.effective_cpu_threads(cpu) == 8
+
+
+def test_macos_paravirt_gpu_fallback_when_system_profiler_empty(monkeypatch):
+    monkeypatch.setattr(hardware.sys, "platform", "darwin")
+
+    class R:
+        def __init__(self, stdout=""):
+            self.returncode = 0
+            self.stdout = stdout
+
+    def fake_run(cmd, **kwargs):
+        if cmd[:2] == ["system_profiler", "SPDisplaysDataType"]:
+            return R("")
+        if cmd[:4] == ["ioreg", "-rd1", "-c", "AppleParavirtGPU"]:
+            return R('"IOClass" = "AppleParavirtGPU"\n')
+        return R("")
+
+    monkeypatch.setattr(hardware.subprocess, "run", fake_run)
+    monkeypatch.setattr(hardware, "_total_ram_gb", lambda: 24.0)
+    gpus = hardware._enumerate_gpus_macos()
+    assert len(gpus) == 1
+    gpu = gpus[0]
+    assert gpu.vendor == "Apple"
+    assert gpu.name == "AppleParavirtGPU"
+    assert gpu.vram_gb == 24.0
+    assert gpu.shared_ram is True
+    assert gpu.use_for_llm is True
+    assert "Metal" in gpu.reason
 
 
 def test_pick_backend_no_gpu_returns_cpu():

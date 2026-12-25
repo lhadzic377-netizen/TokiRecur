@@ -51,6 +51,8 @@ from rich.progress import (
 )
 from rich.table import Table
 
+from ..net import trust_env_for_url
+
 console = Console()
 
 
@@ -2061,7 +2063,12 @@ def detect_hardware() -> dict[str, str]:
                 capture_output=True, text=True, timeout=5,
             ).stdout.strip()
             if out:
-                info["gpu"] = out.splitlines()[0]
+                names = [line.strip() for line in out.splitlines() if line.strip()]
+                if len(names) > 1:
+                    info["gpu"] = f"{len(names)} × {names[0]}"
+                    info["gpus"] = ", ".join(names)
+                elif names:
+                    info["gpu"] = names[0]
         except Exception:
             pass
 
@@ -2166,7 +2173,7 @@ def run_baseline(
     )
     cats = workload.categories or ["" ] * len(workload.prompts)
     started = time.time()
-    with httpx.Client(timeout=600.0) as client:
+    with httpx.Client(timeout=600.0, trust_env=trust_env_for_url(base_url)) as client:
         with Progress(
             SpinnerColumn(),
             TextColumn("[bold blue]Baseline (cache disabled)"),
@@ -2368,7 +2375,7 @@ def precision_retention(base_url: str, max_tokens: int) -> dict:
     cross_total = 0
     per_prompt_results = []
     for idx, prompt in enumerate(test_prompts):
-        with httpx.Client(timeout=120.0) as client:
+        with httpx.Client(timeout=120.0, trust_env=trust_env_for_url(base_url)) as client:
             base_runs = []
             base_failed = False
             for _ in range(3):
@@ -2838,7 +2845,10 @@ def wait_for_server(base_url: str, timeout: float = 120.0) -> bool:
     started = time.time()
     while time.time() - started < timeout:
         try:
-            r = httpx.get(f"{base_url}/health", timeout=2.0)
+            r = httpx.get(
+                f"{base_url}/health", timeout=2.0,
+                trust_env=trust_env_for_url(base_url),
+            )
             if r.status_code == 200:
                 return True
         except Exception:
@@ -2970,7 +2980,10 @@ def _interactive_pick_workload() -> str | None:
 def maybe_start_server(args: argparse.Namespace) -> subprocess.Popen | None:
     """Start llama-server if --self-contained is set and nothing is running."""
     try:
-        r = httpx.get(f"{args.base_url}/health", timeout=2.0)
+        r = httpx.get(
+            f"{args.base_url}/health", timeout=2.0,
+            trust_env=trust_env_for_url(args.base_url),
+        )
         if r.status_code == 200:
             console.print(f"[dim]llama-server already running at {args.base_url}[/dim]")
             return None

@@ -70,6 +70,29 @@ def test_quick_tunnel_hostname_is_read_from_the_log():
         server.stop()
 
 
+def test_macos_public_server_uses_http2_transport(monkeypatch):
+    proc = FakeProc([
+        f"Your quick Tunnel has been created! Visit it at {URL}",
+        "INF Registered tunnel connection connIndex=0",
+    ])
+    captured = {}
+
+    def popen(argv, **kwargs):
+        captured["argv"] = argv
+        return proc
+
+    monkeypatch.setattr(ps.sys, "platform", "darwin")
+    server = ps.start_public_server(
+        8844, "k", "qwen", cloudflared="/usr/bin/cloudflared", popen=popen,
+        timeout=5, registered_grace=1, warm=False, verify=False,
+    )
+    try:
+        argv = captured["argv"]
+        assert argv[argv.index("--protocol") + 1] == "http2"
+    finally:
+        server.stop()
+
+
 def test_the_three_api_surfaces_and_the_key_are_in_the_credentials():
     server = ps.PublicServer(
         url=URL, api_key="secret-key", model="qwen3.8",
@@ -89,6 +112,91 @@ def test_missing_cloudflared_explains_how_to_install_it(monkeypatch):
     with pytest.raises(ps.PublicServerError) as err:
         ps.start_public_server(8844, "k", "m", timeout=1)
     assert "cloudflared is not installed" in str(err.value)
+
+
+def test_missing_cloudflared_windows_guidance(monkeypatch):
+    monkeypatch.setattr(ps, "find_cloudflared", lambda: None)
+    monkeypatch.setattr(ps.winproc, "IS_WINDOWS", True)
+    with pytest.raises(ps.PublicServerError) as err:
+        ps.start_public_server(8844, "k", "m", timeout=1)
+    text = str(err.value)
+    assert "winget install --id Cloudflare.cloudflared" in text
+    assert "cloudflared.exe" in text
+    assert "sudo apt" not in text
+
+
+def test_missing_cloudflared_macos_guidance(monkeypatch):
+    monkeypatch.setattr(ps, "find_cloudflared", lambda: None)
+    monkeypatch.setattr(ps.winproc, "IS_WINDOWS", False)
+    monkeypatch.setattr(ps.sys, "platform", "darwin")
+    with pytest.raises(ps.PublicServerError) as err:
+        ps.start_public_server(8844, "k", "m", timeout=1)
+    text = str(err.value)
+    assert "brew install cloudflared" in text
+    assert "sudo apt" not in text
+    paths = [str(p) for p in ps._known_cloudflared_paths()]
+    assert "/opt/homebrew/bin/cloudflared" in paths
+    assert "/opt/homebrew/opt/cloudflared/bin/cloudflared" in paths
+
+
+def test_known_cloudflared_paths_include_winget_and_program_files(monkeypatch, tmp_path):
+    monkeypatch.setattr(ps.winproc, "IS_WINDOWS", True)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "PF"))
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "PF86"))
+    paths = [str(p).lower().replace("\\", "/") for p in ps._known_cloudflared_paths()]
+    assert any("microsoft" in p and "winget" in p and "cloudflared.exe" in p for p in paths)
+    assert any(p.endswith("/pf/cloudflared/cloudflared.exe") for p in paths)
+    assert any(p.endswith("/pf86/cloudflared/cloudflared.exe") for p in paths)
+
+
+def test_windows_termination_uses_process_tree(monkeypatch):
+    import subprocess as _subprocess
+
+    class PidProc(FakeProc):
+        pid = 4242
+
+    class TimeoutOnceProc(PidProc):
+        def __init__(self, lines):
+            super().__init__(lines)
+            self.waited = 0
+
+        def wait(self, timeout=None):
+            self.waited += 1
+            if self._poll is None:
+                raise _subprocess.TimeoutExpired("cloudflared", timeout)
+            return self._poll
+
+    timed = TimeoutOnceProc([])
+    timed.pid = 5151
+    calls = []
+
+    def fake_tree(pid, *, force=False):
+        calls.append((pid, force))
+        if force:
+            timed._poll = -9
+        return True
+
+    monkeypatch.setattr(ps.winproc, "IS_WINDOWS", True)
+    monkeypatch.setattr(ps.winproc, "terminate_process_tree", fake_tree)
+    ps._terminate(timed, wait=1.0)
+    assert calls == [(5151, False), (5151, True)]
+    assert timed.terminated is False
+    assert timed.killed is False
+
+    calls.clear()
+    quick = PidProc([])
+    quick.pid = 6262
+
+    def kill_gracefully(pid, *, force=False):
+        calls.append((pid, force))
+        quick._poll = 0
+        return True
+
+    monkeypatch.setattr(ps.winproc, "terminate_process_tree", kill_gracefully)
+    ps._terminate(quick, wait=1.0)
+    assert calls == [(6262, False)]
+    assert quick.terminated is False
 
 
 def test_a_tunnel_that_never_prints_a_url_is_stopped(monkeypatch):
@@ -119,6 +227,9 @@ def test_tunnel_argv_targets_the_local_daemon_port():
     assert argv[1] == "tunnel"
     assert argv[argv.index("--url") + 1] == "http://127.0.0.1:8844"
     assert "--no-autoupdate" in argv
+    assert "--protocol" not in argv
+    http2 = ps.tunnel_argv("/usr/bin/cloudflared", 8844, protocol="http2")
+    assert http2[http2.index("--protocol") + 1] == "http2"
 
 
 def test_it_refuses_to_dial_when_nothing_listens_locally():

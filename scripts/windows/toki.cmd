@@ -10,5 +10,5 @@ if not exist "%TOKI_PY%" (
   echo   powershell -ExecutionPolicy Bypass -File "%~dp0install.ps1"
   exit /b 1
 )
-"%TOKI_PY%" -m tokirecur.cli %*
+start "" /b /wait "%TOKI_PY%" -m tokirecur.cli %*
 exit /b %ERRORLEVEL%

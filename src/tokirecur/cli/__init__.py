@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -18,6 +19,11 @@ from rich.console import Console
 from rich.panel import Panel
 
 from .. import winproc
+
+
+def _loopback_get(url: str, **kwargs):
+    kwargs.setdefault("trust_env", False)
+    return httpx.get(url, **kwargs)
 
 
 @click.group()
@@ -115,7 +121,7 @@ def serve(
     except Exception:
         pass
     try:
-        r = httpx.get(f"{backend_url}/health", timeout=2.0)
+        r = _loopback_get(f"{backend_url}/health", timeout=2.0)
         if r.status_code >= 500:
             raise httpx.HTTPStatusError(
                 f"backend unhealthy: {r.status_code}", request=r.request, response=r
@@ -445,10 +451,7 @@ def tui(daemon_url: str, raw_url: str, auth_token: str | None) -> None:
       /precision /metrics /slots /reset /reprobe
     """
     import sys
-    if not sys.stdout.isatty():
-        click.echo("error: toki tui requires an interactive terminal (TTY).", err=True)
-        click.echo("hint: run from an interactive terminal.", err=True)
-        raise SystemExit(2)
+
     from ..tui._terminal import terminal_profile
 
     profile = terminal_profile()
@@ -459,6 +462,10 @@ def tui(daemon_url: str, raw_url: str, auth_token: str | None) -> None:
         raise SystemExit(run_cli_chat(
             daemon_url=daemon_url, raw_url=raw_url, auth_token=auth_token,
         ))
+    if not sys.stdout.isatty():
+        click.echo("error: toki tui requires an interactive terminal (TTY).", err=True)
+        click.echo("hint: run from an interactive terminal.", err=True)
+        raise SystemExit(2)
     try:
         from ..tui.app import run as tui_run
     except ImportError as e:
@@ -560,28 +567,65 @@ def hardware(as_json: bool) -> None:
     import json
     import socket
 
-    from ..ctl import _available_gb, _estimate_need, load_registry
-    from ..hardware import profile_box
+    from ..ctl import (
+        _available_gb,
+        _estimate_need,
+        _offload_disabled_by_pin,
+        load_registry,
+        plan_gpu_placement,
+    )
+    from ..hardware import _total_ram_gb, profile_box, total_vram_gb, usable_gpus
     try:
         prof = profile_box(force=False)
     except Exception:
         prof = None
     total_gb, avail_gb = 0.0, _available_gb()
     try:
-        import psutil
-        mem = psutil.virtual_memory()
-        total_gb, avail_gb = mem.total / 1e9, mem.available / 1e9
+        total_gb = float(_total_ram_gb())
     except Exception:
+        total_gb = 0.0
+    if total_gb <= 0:
         try:
-            with open("/proc/meminfo", encoding="utf-8", errors="replace") as fh:
-                for line in fh:
-                    if line.startswith("MemTotal:"):
-                        total_gb = int(line.split()[1]) / 1048576.0
-                        break
-        except OSError:
-            pass
+            import psutil
+            mem = psutil.virtual_memory()
+            total_gb, avail_gb = mem.total / 1e9, mem.available / 1e9
+        except Exception:
+            try:
+                with open("/proc/meminfo", encoding="utf-8", errors="replace") as fh:
+                    for line in fh:
+                        if line.startswith("MemTotal:"):
+                            total_gb = int(line.split()[1]) / 1048576.0
+                            break
+            except OSError:
+                pass
     gpus = (prof.gpus if prof else []) or []
-    gpu = gpus[0] if gpus else None
+    eligible = usable_gpus(gpus) if gpus else []
+    gpu = eligible[0] if eligible else (gpus[0] if gpus else None)
+
+    def _gpu_doc(g) -> dict:
+        return {
+            "index": getattr(g, "index", None),
+            "name": g.name,
+            "vendor": g.vendor,
+            "vram_gb": g.vram_gb,
+            "vram_free_gb": getattr(g, "vram_free_gb", None),
+            "shared_ram": bool(g.shared_ram),
+            "note": g.reason,
+            "use_for_llm": bool(getattr(g, "use_for_llm", True)),
+            "driver": getattr(g, "driver", None),
+            "uuid": getattr(g, "uuid", None),
+            "compute_capability": getattr(g, "compute_capability", None),
+            "pci_bus": getattr(g, "pci_bus", None),
+            "nvlink": getattr(g, "nvlink", None),
+            "topology": getattr(g, "topology", None),
+        }
+
+    gpu_docs = [_gpu_doc(g) for g in gpus]
+    pool_gb = round(total_vram_gb(gpus), 2) if gpus else 0.0
+    free_vals = [g.vram_free_gb for g in eligible
+                 if getattr(g, "vram_free_gb", None)]
+    pool_free_gb = round(sum(free_vals), 2) if free_vals else None
+
     def _up(port: int) -> bool:
         if not port:
             return False
@@ -599,24 +643,48 @@ def hardware(as_json: bool) -> None:
     for spec in specs:
         need = round(_estimate_need(spec), 1)
         up = _up(spec.llama_port)
+        gpu_plan = None
+        if gpus:
+            try:
+                plan = plan_gpu_placement(
+                    spec, ctx=spec.ctx_size, kv=spec.kv,
+                    parallel=spec.parallel,
+                    enabled=not _offload_disabled_by_pin(spec),
+                )
+            except Exception:
+                plan = None
+            if plan is not None and plan.active:
+                gpu_plan = {
+                    "mode": plan.mode,
+                    "devices": list(plan.devices),
+                    "split_mode": plan.split_mode,
+                    "estimated_gb": round(plan.estimated_gb, 1),
+                    "capacity_gb": round(plan.capacity_gb, 1),
+                }
+        if up:
+            fits = True
+        elif gpu_plan is not None:
+            fits = gpu_plan["mode"] in ("single", "split")
+        else:
+            fits = need <= avail_gb if avail_gb != float("inf") else True
         rows.append({
             "name": spec.name,
             "kind": _model_kind(spec),
             "need_gb": need,
             "up": up,
             # Running stacks already hold their memory: they always "fit".
-            "fits": True if up else (need <= avail_gb if avail_gb != float("inf") else True),
+            "fits": fits,
+            "gpu_plan": gpu_plan,
         })
+    primary_doc = _gpu_doc(gpu) if gpu is not None else None
     doc = {
         "ram_total_gb": round(total_gb, 1),
         "ram_avail_gb": round(avail_gb, 1) if avail_gb != float("inf") else None,
-        "gpu": None if gpu is None else {
-            "name": gpu.name,
-            "vendor": gpu.vendor,
-            "vram_gb": gpu.vram_gb,
-            "shared_ram": bool(gpu.shared_ram),
-            "note": gpu.reason,
-        },
+        "gpu": primary_doc,
+        "gpus": gpu_docs,
+        "gpu_count": len(eligible),
+        "vram_total_gb": pool_gb,
+        "vram_free_gb": pool_free_gb,
         "models": rows,
     }
     if as_json:
@@ -624,13 +692,52 @@ def hardware(as_json: bool) -> None:
         return
     avail = f"{doc['ram_avail_gb']:.0f}" if doc['ram_avail_gb'] is not None else "?"
     click.echo(f"RAM {doc['ram_total_gb']:.0f} GB total, {avail} GB available")
-    if doc["gpu"]:
+    if len(gpu_docs) > 1:
+        # Multi-GPU hosts: list every card and the combined pool, not
+        # just the first one. Each line keeps the device index llama.cpp
+        # uses on the vendor backend (CUDA0, CUDA1, ...).
+        for i, g in enumerate(gpu_docs):
+            idx = g.get("index")
+            dev_no = idx if idx is not None else i
+            prefix = "CUDA" if (g.get("vendor") or "").upper() == "NVIDIA" else ""
+            label = f"GPU {i}"
+            if prefix:
+                label += f" ({prefix}{dev_no})"
+            mem = []
+            if g.get("vram_gb"):
+                mem.append(f"{g['vram_gb']:.1f} GB VRAM")
+            if g.get("vram_free_gb"):
+                mem.append(f"{g['vram_free_gb']:.1f} GB free")
+            suffix = f" — {', '.join(mem)}" if mem else f" — {g['note']}"
+            if g.get("use_for_llm") is False:
+                suffix += " (not used for LLM)"
+            click.echo(f"{label}: {g['name']}{suffix}")
+        if pool_gb:
+            names = sorted({g["name"] for g in gpu_docs if g.get("use_for_llm", True)})
+            free_txt = f", {pool_free_gb:.1f} GB free" if pool_free_gb else ""
+            click.echo(
+                f"GPU pool: {len(eligible)} usable GPU"
+                f"{'s' if len(eligible) != 1 else ''} · "
+                f"{' / '.join(names)} · {pool_gb:.1f} GB total VRAM{free_txt}"
+            )
+    elif doc["gpu"]:
         g = doc["gpu"]
         click.echo(f"GPU {g['name']} — {g['note']}")
         if g["shared_ram"]:
             click.echo("  shared memory: fit is judged on system RAM, not the VRAM carve")
     for m in rows:
         state = "up" if m["up"] else ("fits" if m["fits"] else "won't fit")
+        plan = m.get("gpu_plan")
+        if plan and not m["up"]:
+            devs = "+".join(plan["devices"]) or "GPU"
+            if plan["mode"] == "split":
+                where = f"{devs} {plan['split_mode']} split"
+            elif plan["mode"] == "single":
+                where = devs
+            else:
+                where = f"{devs} pool too small"
+            word = "fits" if m["fits"] else "won't fit"
+            state = f"{word} ({where})"
         click.echo(f"  {m['name']:<38} ~{m['need_gb']:>5} GB  {state}")
 
 
@@ -652,7 +759,7 @@ def doctor(fix: bool) -> None:
     # stack that was up as down.
     llama_port, daemon_port = diagnose.active_stack_ports()
     try:
-        r = httpx.get(f"http://127.0.0.1:{llama_port}/health", timeout=2.0)
+        r = _loopback_get(f"http://127.0.0.1:{llama_port}/health", timeout=2.0)
         rows.append((f"llama-server :{llama_port}", "ok" if r.status_code == 200 else "down"))
     except Exception:
         rows.append((f"llama-server :{llama_port}", "not reachable"))
@@ -684,7 +791,7 @@ def doctor(fix: bool) -> None:
             f"{wedged} - restart with `toki model use <model>`",
         ))
     try:
-        r = httpx.get(f"http://127.0.0.1:{daemon_port}/healthz", timeout=2.0)
+        r = _loopback_get(f"http://127.0.0.1:{daemon_port}/healthz", timeout=2.0)
         rows.append((f"toki daemon :{daemon_port}", "ok" if r.status_code == 200 else "down"))
     except Exception:
         rows.append((f"toki daemon :{daemon_port}", "not running"))
@@ -762,9 +869,8 @@ def doctor(fix: bool) -> None:
         except Exception:
             spec = None
         if spec is not None:
-            import httpx as _httpx
             try:
-                r = _httpx.get(f"{spec.daemon_url}/healthz", timeout=2.0)
+                r = _loopback_get(f"{spec.daemon_url}/healthz", timeout=2.0)
                 state = "ok" if r.status_code == 200 else f"down ({r.status_code})"
             except Exception:
                 state = "not reachable"
@@ -999,18 +1105,19 @@ def web(host: str, port: int, raw_url: str, daemon_url: str,
         ]
         if tls_cert:
             cmd += ["--ssl-certfile", str(tls_cert), "--ssl-keyfile", str(tls_key)]
-        proc = subprocess.Popen(
-            winproc.resolve_argv(cmd),
-            env={**os.environ,
-                 "TOKI_WEB_RAW_URL": raw_url,
-                 "TOKI_WEB_DAEMON_URL": daemon_url,
-                 "TOKI_WEB_ALLOWED_HOSTS": ",".join(sorted(allowed_hosts)),
-                 "TOKI_WEB_REQUIRE_TOKEN": "1" if remote else "0"},
-            stdout=open(log_path, "ab"),
-            stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
-            **winproc.detach_kwargs(),
-        )
+        with open(log_path, "ab") as log:
+            proc = subprocess.Popen(
+                winproc.resolve_argv(cmd),
+                env={**os.environ,
+                     "TOKI_WEB_RAW_URL": raw_url,
+                     "TOKI_WEB_DAEMON_URL": daemon_url,
+                     "TOKI_WEB_ALLOWED_HOSTS": ",".join(sorted(allowed_hosts)),
+                     "TOKI_WEB_REQUIRE_TOKEN": "1" if remote else "0"},
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                **winproc.detach_kwargs(),
+            )
         click.echo(f"toki web started (pid={proc.pid})  {scheme}://{host}:{port}")
         click.echo(f"log: {log_path}")
         return
@@ -1135,6 +1242,79 @@ def up(
     healed = heal_cli_configs()
     if healed:
         click.echo("model-capable CLI configs synced for the active model")
+
+    # The registry-default path is the same full launch as `toki model
+    # use`: it needs the registry's KV/reasoning settings, aliases and
+    # CUDA placement (--device/--split-mode/--tensor-split), which the
+    # legacy helper below does not know about. Explicit overrides
+    # (--model path, --llama-port, --ctx-size, --n-gpu-layers,
+    # --extra-llama-args, --skip-llama) still take the legacy path.
+    registry_defaults = (
+        spec is not None
+        and not skip_llama
+        and not (extra_llama_args or "").strip()
+        and n_gpu_layers == 99
+        and llama_port == spec.llama_port
+        and daemon_port == spec.daemon_port
+        and ctx_size == spec.ctx_size
+    )
+    if registry_defaults:
+        ctl_mod.warn_other_models(spec)
+        try:
+            ctl_mod.start_model(spec)
+        except Exception as e:
+            click.echo(f"failed to start '{spec.name}': {e}", err=True)
+            raise SystemExit(1) from None
+        click.echo(
+            f"model '{spec.name}' is up: llama :{spec.llama_port}  "
+            f"daemon :{spec.daemon_port}"
+        )
+        state = spec.state_dir()
+        click.echo(f"logs: {state / 'llama.log'}  {state / 'daemon.log'}")
+        if detach:
+            return
+        click.echo("Ctrl+C to stop.")
+        stop = {"requested": False}
+
+        def _stop_requested(signum: int, frame: object) -> None:
+            stop["requested"] = True
+
+        # These children were spawned by this process; without reaping,
+        # stop_model would see them as still alive (zombies) on POSIX.
+        import threading
+        reaped = threading.Event()
+
+        def _reaper() -> None:
+            while not reaped.is_set():
+                try:
+                    while True:
+                        child, _status = os.waitpid(-1, os.WNOHANG)
+                        if child == 0:
+                            break
+                except (ChildProcessError, OSError, AttributeError):
+                    break
+                reaped.wait(0.1)
+
+        threading.Thread(target=_reaper, daemon=True).start()
+        old_int = signal.getsignal(signal.SIGINT)
+        old_term = signal.getsignal(signal.SIGTERM)
+        signal.signal(signal.SIGINT, _stop_requested)
+        signal.signal(signal.SIGTERM, _stop_requested)
+        try:
+            while not stop["requested"]:
+                time.sleep(0.2)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            signal.signal(signal.SIGINT, old_int)
+            signal.signal(signal.SIGTERM, old_term)
+            try:
+                ctl_mod.stop_model(spec)
+            except Exception:
+                pass
+            finally:
+                reaped.set()
+        return
 
     if spec is not None and not skip_llama:
         ctl_mod.warn_other_models(spec)
@@ -1520,6 +1700,11 @@ def model_status() -> None:
         gpu_bits = []
         if gpu["backend"]:
             gpu_bits.append(gpu["backend"])
+            devices = gpu.get("devices") or []
+            if devices:
+                gpu_bits.append("+".join(devices))
+            if gpu.get("split"):
+                gpu_bits.append(f"{gpu['split']} split")
             if gpu["layers"]:
                 gpu_bits.append(gpu["layers"] + " layers")
         elif llama_state == "up":
@@ -2980,6 +3165,22 @@ def _verify_backend_executable(binary: Path) -> None:
             f"staged backend could not execute ({exc}); check OS, architecture and permissions"
         ) from None
     if probe.returncode != 0:
+        if winproc.IS_WINDOWS and winproc.is_dll_not_found_exit(probe.returncode):
+            from ..diagnose import windows_dll_load_failure_hint
+
+            hint = windows_dll_load_failure_hint(
+                probe.returncode, binary.resolve(),
+            )
+            detail = probe.stderr.strip() or probe.stdout.strip()
+            if detail:
+                raise click.ClickException(
+                    f"staged backend did not run (exit code "
+                    f"{probe.returncode}): {detail}. {hint}"
+                )
+            raise click.ClickException(
+                f"staged backend did not run (exit code "
+                f"{probe.returncode}). {hint}"
+            )
         detail = probe.stderr.strip() or probe.stdout.strip() or f"exit {probe.returncode}"
         raise click.ClickException(
             f"staged backend did not run: {detail}. Check native runtime libraries and CPU support."
@@ -3114,13 +3315,16 @@ def _probe_gpu_device(
             encoding="utf-8", errors="replace", env=env,
         )
         text = (probe.stdout or "") + "\n" + (probe.stderr or "")
-        device = next(
-            (ln.strip() for ln in text.splitlines()
-             if re.search(pattern, ln)),
-            "",
-        )
-        if device:
-            click.echo(f"verify: {device}")
+        matches: list[str] = []
+        for ln in text.splitlines():
+            if re.search(pattern, ln):
+                stripped = ln.strip()
+                if stripped not in matches:
+                    matches.append(stripped)
+        device = matches[0] if matches else ""
+        if matches:
+            for line in matches:
+                click.echo(f"verify: {line}")
         else:
             click.echo(
                 f"warning: the {label} runtime is in place but the binary "
@@ -4465,7 +4669,22 @@ def _version() -> str:
     return __version__
 
 
+def _configure_windows_output() -> None:
+    """Never crash printing a Unicode path/symbol to a redirected pipe."""
+    if os.name != "nt":
+        return
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(errors="backslashreplace")
+        except (OSError, ValueError):
+            pass
+
+
 def main() -> int:
+    _configure_windows_output()
     # `--version` must be handled here: the dispatch below routes unknown
     # flags into the argparse-based benchmark runner.
     if len(sys.argv) > 1 and sys.argv[1] in ("--version", "-V"):
@@ -4480,10 +4699,18 @@ def main() -> int:
     # and shows stack status instead of running a multi-minute benchmark.
     if len(sys.argv) == 1:
         # No args — open the interactive launcher selector (TTY) or show
-        # help + status (scripts).
-        if sys.stdin.isatty() and sys.stdout.isatty():
+        # help + status (scripts). TOKI_CLI=1 explicitly asks for the
+        # plain numbered launcher even when redirected/in a pipeline.
+        if (sys.stdin.isatty() and sys.stdout.isatty()) or (
+            os.environ.get("TOKI_CLI") == "1"
+        ):
             from ..selector import run as selector_run
             return selector_run()
+        click.echo(
+            "note: stdin/stdout is not an interactive terminal; showing "
+            "help and stack status. Set TOKI_CLI=1 for the plain numbered "
+            "launcher."
+        )
         click.echo(cli.get_help(click.Context(cli, info_name="toki")))
         click.echo("")
         from rich.console import Console
@@ -4493,18 +4720,37 @@ def main() -> int:
         con.print(brand.wordmark(), highlight=False)
         con.print("")
         click.echo("Current stack status:")
+        shown_active = False
         try:
-            from .. import lifecycle
-            s = lifecycle.status()
-            ll = "running" if s["llama_server"]["alive"] else "stopped"
-            da = "running" if s["toki_daemon"]["alive"] else "stopped"
-            click.echo(f"  llama-server :8088  {ll}")
-            click.echo(f"  toki daemon  :8787  {da}")
-            if not s["llama_server"]["alive"] and not s["toki_daemon"]["alive"]:
-                click.echo("")
-                click.echo("Run `toki up` to start the full stack.")
+            from .. import ctl as ctl_mod
+            active = ctl_mod.read_active()
+            spec = ctl_mod.get_model(active) if active else None
+            if spec is not None:
+                st = ctl_mod.model_status(spec)
+                ll = "running" if st["llama"]["reachable"] else "stopped"
+                da = "running" if st["daemon"]["reachable"] else "stopped"
+                click.echo(f"  active model: {spec.name}")
+                click.echo(f"  llama-server :{spec.llama_port}  {ll}")
+                click.echo(f"  toki daemon  :{spec.daemon_port}  {da}")
+                if not st["llama"]["reachable"] and not st["daemon"]["reachable"]:
+                    click.echo("")
+                    click.echo("Run `toki up` or `toki model use <name>` to start it.")
+                shown_active = True
         except Exception:
-            pass
+            shown_active = False
+        if not shown_active:
+            try:
+                from .. import lifecycle
+                s = lifecycle.status()
+                ll = "running" if s["llama_server"]["alive"] else "stopped"
+                da = "running" if s["toki_daemon"]["alive"] else "stopped"
+                click.echo(f"  llama-server :8088  {ll}")
+                click.echo(f"  toki daemon  :8787  {da}")
+                if not s["llama_server"]["alive"] and not s["toki_daemon"]["alive"]:
+                    click.echo("")
+                    click.echo("Run `toki up` to start the full stack.")
+            except Exception:
+                pass
         return 0
     # Backward-compat: `toki --workload X --max-tokens N` is the
     # default-benchmark shortcut. Detect flags and route accordingly.
@@ -4630,6 +4876,11 @@ def run_default_benchmark() -> int:
         click.echo("[3/3] leaving llama-server running (use `toki down` to stop)")
 
     return rc
+
+
+from ..cluster.cli import cluster as _cluster_group  # noqa: E402
+
+cli.add_command(_cluster_group)
 
 
 if __name__ == "__main__":

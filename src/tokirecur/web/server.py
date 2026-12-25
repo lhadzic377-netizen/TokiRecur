@@ -41,6 +41,12 @@ DEFAULT_PORT = 7777
 STATIC_DIR = Path(__file__).parent / "static"
 
 
+def _async_client(**kwargs: Any) -> httpx.AsyncClient:
+    """Async client for loopback upstreams; never inherit system proxies."""
+    kwargs.setdefault("trust_env", False)
+    return httpx.AsyncClient(**kwargs)
+
+
 class ChatTurn(BaseModel):
     mode: Literal["raw", "cached", "compare"] = "raw"
     prompt: str = ""
@@ -357,7 +363,7 @@ def create_web_app(
         frontend can show a useful error instead of "no slots").
         """
         try:
-            async with httpx.AsyncClient(timeout=2.0) as client:
+            async with _async_client(timeout=2.0) as client:
                 r = await client.get(
                     f"{app.state.daemon_url}/v1/cache/state",
                     headers=_forward_headers(request),
@@ -383,7 +389,7 @@ def create_web_app(
     async def cache_reset(request: Request) -> dict:
         """Proxy to the toki daemon's reset endpoint."""
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            async with _async_client(timeout=5.0) as client:
                 r = await client.post(
                     f"{app.state.daemon_url}/v1/cache/reset",
                     headers=_forward_headers(request),
@@ -400,7 +406,7 @@ def create_web_app(
     async def health_llama() -> dict:
         """Probe the llama-server backend. Returns reachable / unreachable."""
         try:
-            async with httpx.AsyncClient(timeout=2.0) as client:
+            async with _async_client(timeout=2.0) as client:
                 r = await client.get(f"{app.state.raw_url}/health")
                 if r.status_code == 200:
                     return {"status": "ok"}
@@ -412,7 +418,7 @@ def create_web_app(
     async def health_daemon(request: Request) -> dict:
         """Probe the toki daemon. Returns ok / auth_required / unreachable."""
         try:
-            async with httpx.AsyncClient(timeout=2.0) as client:
+            async with _async_client(timeout=2.0) as client:
                 r = await client.get(
                     f"{app.state.daemon_url}/healthz",
                     headers=_forward_headers(request),
@@ -442,7 +448,7 @@ def create_web_app(
         except Exception:
             pass
         try:
-            async with httpx.AsyncClient(timeout=120.0) as client:
+            async with _async_client(timeout=120.0) as client:
                 r = await client.post(
                     f"{app.state.daemon_url}/v1/precision",
                     json=data,
@@ -473,7 +479,7 @@ def create_web_app(
             "auth_failures": 0,
         }
         try:
-            async with httpx.AsyncClient(timeout=2.0) as client:
+            async with _async_client(timeout=2.0) as client:
                 r = await client.get(
                     f"{app.state.daemon_url}/metrics",
                     headers=_forward_headers(request),
@@ -794,7 +800,7 @@ async def _do_single(
 
     async def exchange() -> None:
         nonlocal first_token_at, usage, cached_metadata, error_msg
-        async with httpx.AsyncClient(timeout=180.0) as client:
+        async with _async_client(timeout=180.0) as client:
             async with client.stream(
                 "POST",
                 endpoint,
@@ -926,7 +932,7 @@ async def _do_compare(
 
         async def exchange() -> None:
             nonlocal first_token_at, usage, cache, error_msg
-            async with httpx.AsyncClient(timeout=180.0) as client:
+            async with _async_client(timeout=180.0) as client:
                 async with client.stream("POST", endpoint, json=payload, headers=auth_hdrs) as r:
                     if r.status_code != 200:
                         body = await r.aread()

@@ -363,7 +363,7 @@ def cmd_run(args: list[str], cfg: ReplConfig) -> None:
     }
     try:
         with httpx.stream("POST", url, json=payload, timeout=600.0,
-                           headers=_auth_headers()) as r:
+                           headers=_auth_headers(), trust_env=False) as r:
             r.raise_for_status()
             for line in r.iter_lines():
                 if not line:
@@ -399,7 +399,7 @@ def cmd_stats(args: list[str], cfg: ReplConfig) -> None:
     import httpx
     url = f"http://127.0.0.1:{cfg.daemon_port}/cache/stats"
     try:
-        r = httpx.get(url, timeout=5.0, headers=_auth_headers())
+        r = httpx.get(url, timeout=5.0, headers=_auth_headers(), trust_env=False)
         r.raise_for_status()
         console.print(json.dumps(r.json(), indent=2))
     except Exception as e:
@@ -411,7 +411,7 @@ def cmd_list(args: list[str], cfg: ReplConfig) -> None:
     n = int(args[0]) if args and args[0].isdigit() else 20
     url = f"http://127.0.0.1:{cfg.daemon_port}/cache/list?n={n}"
     try:
-        r = httpx.get(url, timeout=5.0, headers=_auth_headers())
+        r = httpx.get(url, timeout=5.0, headers=_auth_headers(), trust_env=False)
         if r.status_code == 404:
             console.print("[yellow]/cache/list endpoint not implemented yet (Phase 2)[/yellow]")
             return
@@ -443,7 +443,7 @@ def cmd_show(args: list[str], cfg: ReplConfig) -> None:
     import httpx
     url = f"http://127.0.0.1:{cfg.daemon_port}/cache/{cache_id}"
     try:
-        r = httpx.get(url, timeout=5.0, headers=_auth_headers())
+        r = httpx.get(url, timeout=5.0, headers=_auth_headers(), trust_env=False)
         if r.status_code == 404:
             console.print(f"[yellow]no cache entry with id {cache_id!r}[/yellow]")
             return

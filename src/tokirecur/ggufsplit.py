@@ -20,9 +20,11 @@ than leaving a half-downloaded model that cannot boot.
 
 from __future__ import annotations
 
+import os
 import re
 import struct
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path, PurePath
 
 _MAGIC = b"GGUF"
@@ -95,10 +97,29 @@ def _read_string(fh) -> str:
     return data.decode("utf-8", "replace")
 
 
+def _skip_string(fh, size: int) -> None:
+    """Advance past a length-prefixed string without reading/decoding it.
+
+    GGUF files carry 300k+ tokenizer strings in metadata. Loading a 35 GB
+    model used to spend ~1 s per header decode-reading every one of them
+    only to skip the value; seeking past the bytes is enough for split
+    and tensor-directory scans.
+    """
+    raw = fh.read(8)
+    if len(raw) != 8:
+        raise SplitInfoError("truncated header")
+    (length,) = struct.unpack("<Q", raw)
+    if length > 1 << 20:
+        raise SplitInfoError("implausible string length")
+    if fh.tell() + length > size:
+        raise SplitInfoError("truncated string")
+    fh.seek(length, 1)
+
+
 def _skip_value(fh, vtype: int, size: int) -> None:
     """Advance past one value without materialising it."""
     if vtype == _STRING:
-        _read_string(fh)
+        _skip_string(fh, size)
         return
     if vtype == _ARRAY:
         # The array header is the element type (u32) then the count (u64).
@@ -112,7 +133,7 @@ def _skip_value(fh, vtype: int, size: int) -> None:
         (count,) = struct.unpack("<Q", raw)
         if elem_type == _STRING:
             for _ in range(count):
-                _read_string(fh)
+                _skip_string(fh, size)
             return
         width = _ARRAY_FIXED.get(elem_type)
         if width is None:
@@ -170,19 +191,37 @@ def _read_header(fh, size: int) -> SplitInfo | None:
     return SplitInfo(count=total, index=index, tensors_count=tensors or 0)
 
 
-def read_split_info(path: Path | str, *, strict: bool = False) -> SplitInfo | None:
-    """Read GGUF metadata without loading weights, optionally rejecting malformed headers."""
+@lru_cache(maxsize=256)
+def _read_split_info_cached(
+    path: str, size: int, mtime_ns: int, inode: int,
+) -> SplitInfo | None:
     try:
         with open(path, "rb") as fh:
-            size = fh.seek(0, 2)
-            fh.seek(0)
             return _read_header(fh, size)
-    except (OSError, struct.error, SplitInfoError) as exc:
-        if strict:
+    except (OSError, struct.error, SplitInfoError):
+        return None
+
+
+def read_split_info(path: Path | str, *, strict: bool = False) -> SplitInfo | None:
+    """Read GGUF metadata without loading weights, optionally rejecting malformed headers."""
+    path_str = str(path)
+    if strict:
+        try:
+            with open(path_str, "rb") as fh:
+                size = fh.seek(0, 2)
+                fh.seek(0)
+                return _read_header(fh, size)
+        except (OSError, struct.error, SplitInfoError) as exc:
             if isinstance(exc, OSError):
                 raise
             raise SplitInfoError("invalid or truncated GGUF metadata") from exc
+    try:
+        stat = os.stat(path_str)
+    except OSError:
         return None
+    return _read_split_info_cached(
+        path_str, stat.st_size, stat.st_mtime_ns, stat.st_ino,
+    )
 
 
 def read_split_info_bytes(data: bytes) -> SplitInfo | None:

@@ -36,7 +36,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-VERSION=$("$PY" -c "import tokirecur; print(tokirecur.__version__)")
+VERSION=$(PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}" "$PY" -c "import tokirecur; print(tokirecur.__version__)")
 NAME="toki-windows-$VERSION"
 if [[ -n "$OFFLINE_PY" ]]; then
     NAME="$NAME-py$OFFLINE_PY-offline"
@@ -64,6 +64,9 @@ path = Path(sys.argv[1])
 data = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
 path.write_bytes(data)
 PYEOF
+
+cp "$STAGE/$NAME/toki.cmd" "$STAGE/$NAME/tokirecur.cmd"
+cp "$STAGE/$NAME/toki.ps1" "$STAGE/$NAME/tokirecur.ps1"
 
 if [[ -n "$OFFLINE_PY" ]]; then
     echo "downloading win_amd64 dependency wheels for CPython $OFFLINE_PY"

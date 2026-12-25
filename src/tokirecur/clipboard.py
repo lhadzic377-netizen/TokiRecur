@@ -51,8 +51,40 @@ root.mainloop()
 """
 
 
+_WINDOWS_PS_SCRIPT = (
+    "$reader = New-Object System.IO.StreamReader("
+    "[Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8); "
+    "$text = $reader.ReadToEnd(); Set-Clipboard -Value $text"
+)
+
+
+def _windows_powershell_copy(text: str) -> str | None:
+    """Feed UTF-8 bytes on stdin so Unicode/newlines survive the Windows codepage."""
+    for name in ("powershell", "pwsh"):
+        executable = shutil.which(name)
+        if not executable:
+            continue
+        try:
+            result = subprocess.run(
+                [executable, "-NoProfile", "-NonInteractive", "-Command",
+                 _WINDOWS_PS_SCRIPT],
+                input=text.encode("utf-8"), timeout=10, check=False,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if result.returncode == 0:
+            return name
+    return None
+
+
 def _run_commands(text: str) -> str | None:
     """The one-shot clipboard commands, in desktop order."""
+    if os.name == "nt":
+        taken = _windows_powershell_copy(text)
+        if taken is not None:
+            return taken
     commands = (
         ("wl-copy", ["wl-copy"]),
         ("xclip", ["xclip", "-selection", "clipboard"]),

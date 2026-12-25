@@ -58,17 +58,60 @@ def _is_alive(pid: int) -> bool:
     return winproc.pid_alive(pid)
 
 
-def _wait_for(url: str, timeout: float = 180.0) -> bool:
-    """Poll `url` until it returns 2xx or timeout elapses."""
-    started = time.time()
-    while time.time() - started < timeout:
+def _log_tail(path: Path | None, n: int = 20) -> str:
+    if path is None:
+        return ""
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return "(log unavailable)"
+    return "\n".join(lines[-n:])
+
+
+def _startup_exit_error(
+    proc: subprocess.Popen, log_path: Path | None, service: str,
+) -> RuntimeError:
+    message = f"{service} exited during startup (exit code {proc.returncode})"
+    if log_path is not None:
+        message += f"; last lines of {log_path}:\n{_log_tail(log_path)}"
+    if winproc.IS_WINDOWS and winproc.is_dll_not_found_exit(proc.returncode):
         try:
-            r = httpx.get(url, timeout=2.0)
+            from .diagnose import windows_dll_load_failure_hint
+            hint = windows_dll_load_failure_hint(proc.returncode)
+        except Exception:
+            hint = None
+        if hint:
+            message += f"\nhint: {hint}"
+    return RuntimeError(message)
+
+
+def _wait_for(
+    url: str,
+    timeout: float = 180.0,
+    *,
+    proc: subprocess.Popen | None = None,
+    log_path: Path | None = None,
+    service: str = "service",
+) -> bool:
+    """Poll ``url`` until it answers below 500, or timeout elapses.
+
+    When ``proc`` is supplied, a child that exits during startup fails
+    immediately (with its exit code and log tail) instead of burning the
+    whole timeout on a dead process.
+    """
+    started = time.monotonic()
+    while time.monotonic() - started < timeout:
+        if proc is not None and proc.poll() is not None:
+            raise _startup_exit_error(proc, log_path, service)
+        try:
+            r = httpx.get(url, timeout=2.0, trust_env=False)
             if r.status_code < 500:
                 return True
         except Exception:
             pass
         time.sleep(0.5)
+    if proc is not None and proc.poll() is not None:
+        raise _startup_exit_error(proc, log_path, service)
     return False
 
 
@@ -164,7 +207,7 @@ def llama_default_args(
 
 def llama_reachable(port: int = 8088) -> bool:
     try:
-        r = httpx.get(f"http://127.0.0.1:{port}/health", timeout=2.0)
+        r = httpx.get(f"http://127.0.0.1:{port}/health", timeout=2.0, trust_env=False)
         return r.status_code == 200
     except Exception:
         return False
@@ -200,19 +243,30 @@ def start_llama_server(
     logger.info("starting: %s", " ".join(args))
 
     _state_dir()
-    log = open(LLAMA_LOG, "ab")
-    proc = subprocess.Popen(
-        args,
-        stdout=log,
-        stderr=subprocess.STDOUT,
-        stdin=subprocess.DEVNULL,
-        **winproc.detach_kwargs(start_new_session=_DETACH),
-    )
-    LLAMA_PID.write_text(str(proc.pid), encoding="utf-8")
+    with open(LLAMA_LOG, "ab") as log:
+        proc = subprocess.Popen(
+            args,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            **winproc.detach_kwargs(start_new_session=_DETACH),
+        )
+    winproc.write_pidfile(LLAMA_PID, proc.pid, "llama-server")
     logger.info("llama-server pid=%d log=%s", proc.pid, LLAMA_LOG)
 
     if wait:
-        if not _wait_for(f"http://127.0.0.1:{port}/health", timeout=180.0):
+        try:
+            ready = _wait_for(
+                f"http://127.0.0.1:{port}/health", timeout=180.0,
+                proc=proc, log_path=LLAMA_LOG, service="llama-server",
+            )
+        except RuntimeError:
+            winproc.clear_pidfile(LLAMA_PID)
+            raise
+        if not ready:
+            _hard_kill(proc.pid)
+            winproc.wait_for_exit(proc.pid, 5.0)
+            winproc.clear_pidfile(LLAMA_PID)
             raise RuntimeError(
                 f"llama-server failed to start within 180s; see {LLAMA_LOG}"
             )
@@ -247,7 +301,6 @@ def start_daemon(
         "--log-level", "info",
     ]
     logger.info("starting: %s", " ".join(args))
-    log = open(DAEMON_LOG, "ab")
     daemon_env = {
         **os.environ, "TOKI_BACKEND_URL": backend_url,
         "TOKI_SIMILARITY_THRESHOLD": str(similarity_threshold),
@@ -256,52 +309,50 @@ def start_daemon(
     }
     if sampling is not None:
         daemon_env["TOKI_SAMPLING"] = sampling
-    proc = subprocess.Popen(
-        args,
-        stdout=log,
-        stderr=subprocess.STDOUT,
-        stdin=subprocess.DEVNULL,
-        env=daemon_env,
-        **winproc.detach_kwargs(start_new_session=_DETACH),
-    )
-    DAEMON_PID.write_text(str(proc.pid), encoding="utf-8")
+    with open(DAEMON_LOG, "ab") as log:
+        proc = subprocess.Popen(
+            args,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            env=daemon_env,
+            **winproc.detach_kwargs(start_new_session=_DETACH),
+        )
+    winproc.write_pidfile(DAEMON_PID, proc.pid, "toki daemon")
     logger.info("toki daemon pid=%d log=%s", proc.pid, DAEMON_LOG)
 
     if wait:
-        if not _wait_for(f"http://127.0.0.1:{port}/healthz", timeout=60.0):
+        try:
+            ready = _wait_for(
+                f"http://127.0.0.1:{port}/healthz", timeout=60.0,
+                proc=proc, log_path=DAEMON_LOG, service="toki daemon",
+            )
+        except RuntimeError:
+            winproc.clear_pidfile(DAEMON_PID)
+            raise
+        if not ready:
+            _hard_kill(proc.pid)
+            winproc.wait_for_exit(proc.pid, 5.0)
+            winproc.clear_pidfile(DAEMON_PID)
             raise RuntimeError(
-                f"toki daemon failed to start; see {DAEMON_LOG}"
+                f"toki daemon failed to start within 60s; see {DAEMON_LOG}"
             )
     return proc.pid
 
 
 def _signal_proc(pid: int, sig: int) -> None:
-    """Send ``sig`` to the process — to its whole process group on POSIX,
-    and to the single process on Windows (where ``os.killpg`` does not
-    exist and the pid is the only handle we have)."""
-    if hasattr(os, "killpg") and hasattr(os, "getpgid"):
-        try:
-            os.killpg(os.getpgid(pid), sig)
-            return
-        except OSError:
-            pass
-    try:
-        os.kill(pid, sig)
-    except OSError:
-        pass
+    """Signal/terminate a pid; Windows uses taskkill /T instead of os.kill."""
+    if winproc.IS_WINDOWS:
+        force = sig == getattr(signal, "SIGKILL", None)
+        winproc.terminate_process_tree(pid, force=force)
+        return
+    winproc.signal_pid(pid, sig)
 
 
 def _hard_kill(pid: int) -> None:
-    """Best-effort hard kill: ``taskkill /F`` on Windows (where Python's
-    ``signal`` module has no SIGKILL), ``os.kill(SIGKILL)`` on POSIX."""
+    """Best-effort hard kill: ``taskkill /F /T`` on Windows, SIGKILL on POSIX."""
     if winproc.IS_WINDOWS:
-        try:
-            subprocess.run(
-                ["taskkill", "/pid", str(pid), "/f", "/t"],
-                capture_output=True, text=True, timeout=10,
-            )
-        except (OSError, subprocess.SubprocessError):
-            pass
+        winproc.terminate_process_tree(pid, force=True)
         return
     _signal_proc(pid, signal.SIGKILL)
 
@@ -310,29 +361,47 @@ def stop_pid(pid_file: Path, name: str, grace: float = 5.0) -> bool:
     pid = _read_pid(pid_file)
     if pid is None:
         logger.info("%s: no pid file, nothing to stop", name)
+        winproc.clear_pidfile(pid_file)
         return False
     if not _is_alive(pid):
         logger.info("%s: pid=%d not alive, cleaning up", name, pid)
-        pid_file.unlink(missing_ok=True)
+        winproc.clear_pidfile(pid_file)
         return False
+    ok, reason = winproc.verify_identity(pid_file, pid, name)
+    if not ok:
+        logger.warning("refusing to stop %s pid %d: %s", name, pid, reason)
+        winproc.clear_pidfile(pid_file)
+        return False
+    if winproc.IS_WINDOWS:
+        grace = min(grace, 2.0)
     _signal_proc(pid, signal.SIGTERM)
     # Wait for graceful shutdown
     started = time.time()
     while time.time() - started < grace:
         if not _is_alive(pid):
-            pid_file.unlink(missing_ok=True)
+            winproc.clear_pidfile(pid_file)
             logger.info("%s: stopped (pid=%d)", name, pid)
             return True
-        time.sleep(0.2)
+        time.sleep(0.1)
     _hard_kill(pid)
+    if not winproc.wait_for_exit(pid, 5.0):
+        logger.error("%s: pid=%d is still alive after force-kill", name, pid)
+        return False
     logger.warning("%s: force-killed (pid=%d)", name, pid)
-    pid_file.unlink(missing_ok=True)
+    winproc.clear_pidfile(pid_file)
     return True
 
 
 def stop_all() -> None:
     stop_pid(DAEMON_PID, "toki daemon")
     stop_pid(LLAMA_PID, "llama-server")
+
+
+def _status_alive(pid_file: Path, pid: int | None, name: str) -> bool:
+    if not pid or not _is_alive(pid):
+        return False
+    verified, _ = winproc.verify_identity(pid_file, pid, name)
+    return verified
 
 
 def status() -> dict:
@@ -342,13 +411,13 @@ def status() -> dict:
     return {
         "llama_server": {
             "pid": llama_pid,
-            "alive": _is_alive(llama_pid) if llama_pid else False,
+            "alive": _status_alive(LLAMA_PID, llama_pid, "llama-server"),
             "reachable": llama_reachable(8088),
             "log": str(LLAMA_LOG),
         },
         "toki_daemon": {
             "pid": daemon_pid,
-            "alive": _is_alive(daemon_pid) if daemon_pid else False,
+            "alive": _status_alive(DAEMON_PID, daemon_pid, "toki daemon"),
             "reachable": _health_daemon(8787),
             "log": str(DAEMON_LOG),
         },
@@ -357,7 +426,7 @@ def status() -> dict:
 
 def _health_daemon(port: int) -> bool:
     try:
-        r = httpx.get(f"http://127.0.0.1:{port}/healthz", timeout=2.0)
+        r = httpx.get(f"http://127.0.0.1:{port}/healthz", timeout=2.0, trust_env=False)
         return r.status_code == 200
     except Exception:
         return False

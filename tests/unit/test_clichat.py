@@ -114,3 +114,24 @@ def test_help_lists_commands():
     assert "/bye" in clichat._HELP
     assert "/clear" in clichat._HELP
     assert "/help" in clichat._HELP
+
+
+def test_redirected_cache_note_is_plain_ascii(monkeypatch, capsys):
+    class FakeClient:
+        async def chat_stream(self, *args, **kwargs):
+            yield {"event": "token", "content": "ok"}
+            yield {"event": "done", "text": "ok", "cache": {"hit": True, "skipped_tokens": 4}}
+
+    import types
+
+    monkeypatch.setattr(
+        clichat, "sys",
+        types.SimpleNamespace(stdout=types.SimpleNamespace(isatty=lambda: False)),
+    )
+    # print() still writes to the real (captured) stdout.
+    done = asyncio.run(clichat._stream_response(FakeClient(), "hi", "s", []))
+    assert done and done["text"] == "ok"
+    out = capsys.readouterr().out
+    assert "cache reuse: 4 tokens skipped" in out
+    assert "\x1b" not in out
+    assert "✓" not in out

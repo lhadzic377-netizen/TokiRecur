@@ -49,6 +49,16 @@ case "$OS" in
         ;;
 esac
 
+# Fail before touching /opt, users or /etc when the root installer's
+# service manager is absent (containers, gVisor sandboxes, minimal images).
+if [[ "$OS_FLAVOR" == "linux" ]] && { [[ ! -d /run/systemd/system ]] || ! command -v systemctl >/dev/null 2>&1; }; then
+    echo "error: systemd is not running on this host (no /run/systemd/system)." >&2
+    echo "       The root installer manages a systemd service. Use the per-user installer instead:" >&2
+    echo "         bash scripts/install-curl.sh" >&2
+    echo "       then run the stack with: toki up --detach   (or: toki serve)" >&2
+    exit 1
+fi
+
 # ---- Python 3.10+ requirement ----
 
 PY="$(command -v python3 || true)"
@@ -59,6 +69,11 @@ if [[ -z "$PY" ]]; then
 fi
 if ! "$PY" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)'; then
     echo "error: python3 is $("$PY" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")'); Toki Recur requires 3.10+." >&2
+    exit 1
+fi
+PY_ARCH="$("$PY" -c 'import platform; print(platform.machine())' 2>/dev/null || true)"
+if [[ "$OS_FLAVOR" == "darwin" && "$(uname -m)" == "arm64" && "$PY_ARCH" != "arm64" ]]; then
+    echo "error: python3 at $PY is $PY_ARCH under Rosetta; install an arm64 Python 3.10+ and rerun." >&2
     exit 1
 fi
 

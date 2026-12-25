@@ -24,6 +24,14 @@ _DIM = "\x1b[2m"
 _RESET = "\x1b[0m"
 
 
+def _dim_line(text: str, plain: str | None = None) -> None:
+    """Dim status line on a terminal; plain ASCII when redirected."""
+    if sys.stdout.isatty():
+        print(f"{_DIM}{text}{_RESET}")
+    else:
+        print(plain if plain is not None else text)
+
+
 def _resolve_model(name: str | None):
     """Pick the model to chat with.
 
@@ -146,7 +154,10 @@ async def _stream_response(
         cache = done.get("cache") or {}
         skipped = int(cache.get("skipped_tokens") or 0)
         if cache.get("hit") or cache.get("soft_hit"):
-            print(f"{_DIM}✓ cache reuse · {skipped} tokens skipped{_RESET}")
+            _dim_line(
+                f"✓ cache reuse · {skipped} tokens skipped",
+                f"cache reuse: {skipped} tokens skipped",
+            )
     return done
 
 
@@ -180,7 +191,7 @@ async def _repl(spec: Any, daemon_url: str, raw_url: str,
             if cmd == "/clear":
                 history = []
                 session_id = uuid.uuid4().hex
-                print(f"{_DIM}(cleared — new session){_RESET}")
+                _dim_line("(cleared — new session)", "(cleared - new session)")
                 continue
             if cmd == "/help":
                 print(_HELP)
@@ -206,7 +217,7 @@ def run_cli_chat(
 
     Returns a process exit code (0 on clean quit).
     """
-    if os.name == "nt":
+    if os.name == "nt" and sys.stdout.isatty():
         # Enable ANSI (used by the dim cache line) in the legacy
         # console; a no-op elsewhere.
         os.system("")

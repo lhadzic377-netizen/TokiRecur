@@ -97,9 +97,10 @@ def test_run_asks_for_the_stream_it_reads(registry, monkeypatch):
             yield 'data: {"choices": [{"delta": {"content": "OK"}}]}'
             yield "data: [DONE]"
 
-    def fake_stream(method, url, json=None, timeout=None, headers=None):
+    def fake_stream(method, url, json=None, timeout=None, headers=None, **kwargs):
         sent["payload"] = json
         sent["headers"] = headers
+        sent["trust_env"] = kwargs.get("trust_env")
         return _Stream()
 
     monkeypatch.setattr("httpx.stream", fake_stream)
@@ -110,6 +111,7 @@ def test_run_asks_for_the_stream_it_reads(registry, monkeypatch):
     )
     repl.cmd_run(["hello"], repl.ReplConfig())
     assert sent["payload"]["stream"] is True, sent["payload"]
+    assert sent["trust_env"] is False
     assert "OK" in "".join(printed)
 
 

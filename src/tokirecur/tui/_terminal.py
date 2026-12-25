@@ -16,6 +16,7 @@ _EXTENDED_FLAGS = 0x0080
 class TerminalProfile:
     reason: str = ""
     mouse: bool = True
+    legacy_conhost: bool = False
 
     @property
     def label(self) -> str:
@@ -59,16 +60,71 @@ def restore_windows_modes(modes: tuple[tuple[int, int], ...]) -> None:
         api.SetConsoleMode(handle, mode)
 
 
+def enable_windows_vt_output() -> bool:
+    """Turn on VT output processing for the current console.
+
+    Cleanup uses this before writing ANSI reset sequences, so they are
+    interpreted even in a classic console whose original mode lacked
+    ``ENABLE_VIRTUAL_TERMINAL_PROCESSING``. The caller restores the saved
+    console modes afterwards. Returns False when there is no console or
+    the console cannot process VT sequences.
+    """
+    if os.name != "nt":
+        return False
+    try:
+        modes = windows_modes()
+        if not modes:
+            return False
+        handle, mode = modes[1]
+        return bool(_console_api().SetConsoleMode(handle, mode | _VT_OUTPUT))
+    except (OSError, AttributeError):
+        return False
+
+
 def prepare_windows_input(modes: tuple[tuple[int, int], ...]) -> None:
     # In a classic console, Quick Edit can pause output until selection ends.
     handle, mode = modes[0]
     _console_api().SetConsoleMode(handle, (mode | _EXTENDED_FLAGS) & ~_QUICK_EDIT)
 
 
+def is_legacy_conhost() -> bool:
+    """True for the classic conhost window (not Windows Terminal/ConPTY).
+
+    Both support VT far enough to run Textual, but classic conhost's
+    default font has no glyphs for a few geometric symbols the TUI uses
+    by default. The window class distinguishes them even when
+    ``WT_SESSION`` was scrubbed from the environment.
+    """
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        kernel32.GetConsoleWindow.restype = wintypes.HWND
+        hwnd = kernel32.GetConsoleWindow()
+        if not hwnd:
+            return False
+        name = ctypes.create_unicode_buffer(64)
+        if not user32.GetClassNameW(hwnd, name, len(name)):
+            return False
+        return name.value == "ConsoleWindowClass"
+    except (OSError, AttributeError):
+        return False
+
+
 def terminal_profile() -> TerminalProfile:
     if os.environ.get("TOKI_CLI") == "1":
         return TerminalProfile("TOKI_CLI=1")
     if os.name != "nt":
+        try:
+            interactive = sys.stdin.isatty() and sys.stdout.isatty()
+        except (AttributeError, OSError, ValueError):
+            interactive = False
+        if not interactive:
+            return TerminalProfile("stdin/stdout is not a TTY")
         return TerminalProfile()
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         return TerminalProfile("open Toki in an interactive Windows Terminal console")
@@ -81,7 +137,10 @@ def terminal_profile() -> TerminalProfile:
                     if not api.SetConsoleMode(handle, mode | flag):
                         break
                 else:
-                    return TerminalProfile(mouse=False)
+                    return TerminalProfile(
+                        mouse=False,
+                        legacy_conhost=is_legacy_conhost(),
+                    )
             finally:
                 restore_windows_modes(modes)
     except OSError:

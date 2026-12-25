@@ -57,32 +57,6 @@ def wordmark(gutter: str = "") -> Text:
     return text
 
 
-def truecolor(console: object | None = None) -> bool:
-    """Whether the terminal can draw the compact wordmark's exact colours.
-
-    The compact header is typography in palette colours; on a terminal
-    that cannot show them, the ASCII poster is the form that survives
-    quantisation, so it stays as the fallback.
-    """
-    import os
-
-    system = getattr(console, "color_system", None)
-    if system is not None:
-        return str(system).lower().endswith("truecolor")
-    return os.environ.get("COLORTERM", "").lower() in ("truecolor", "24bit")
-
-
-def compact(gutter: str = "", tagline: str = "") -> Text:
-    """The header wordmark: one line, in the palette's own colours."""
-    pal = art.palette()
-    text = Text(gutter)
-    text.append("TOKI", style=f"bold {pal['CHROME']}")
-    text.append(" RECUR", style=pal["MUTED"])
-    if tagline:
-        text.append("   " + tagline, style=pal["MUTED"])
-    return text
-
-
 def label(gutter: str = "") -> Text | None:
     """The theme's lettering under the wordmark, or None without one."""
     text = art.theme_label()

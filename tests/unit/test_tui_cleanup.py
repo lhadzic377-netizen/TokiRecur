@@ -54,10 +54,13 @@ def test_restore_now_writes_all_cleanup_sequences(monkeypatch):
     in our reset list too — anything missing means that mode can
     leak. Cursor-on and alt-screen-leave are the two the user
     notices most when they're missing."""
+    import types
+
     from tokirecur.tui import _cleanup
 
     captured = io.StringIO()
-    monkeypatch.setattr(sys, "stdout", captured)
+    monkeypatch.setattr(_cleanup, "os", types.SimpleNamespace(name="posix"))
+    monkeypatch.setattr(_cleanup, "_stream_for_reset", lambda: captured)
     _cleanup.restore_now()
     out = captured.getvalue()
     for seq in (
@@ -86,8 +89,7 @@ def test_install_skips_when_stdout_not_a_tty(monkeypatch):
 
 
 def test_restore_now_safe_when_fileno_unavailable(monkeypatch):
-    """Captured stdout (no real fileno) — cleanup must still write
-    the escape sequences through the file API and not crash."""
+    """Captured stdout (no real fileno) must not receive literal escapes."""
     from tokirecur.tui import _cleanup
 
     class NoFilenoIO(io.StringIO):
@@ -97,9 +99,71 @@ def test_restore_now_safe_when_fileno_unavailable(monkeypatch):
     captured = NoFilenoIO()
     monkeypatch.setattr(sys, "stdout", captured)
     _cleanup.restore_now()  # must not raise
-    out = captured.getvalue()
-    assert "\x1b[?25h" in out
-    assert "\x1b[?1049l" in out
+    assert captured.getvalue() == ""
+
+
+def test_restore_now_skips_escapes_for_redirected_stdout(monkeypatch):
+    from tokirecur.tui import _cleanup
+
+    captured = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", captured)
+    _cleanup.restore_now()
+    assert captured.getvalue() == ""
+
+
+class _Console(io.StringIO):
+    def isatty(self):
+        return True
+
+    def fileno(self):
+        return 1
+
+
+def test_restore_now_windows_skips_escapes_without_vt_and_restores_modes(monkeypatch):
+    import types
+
+    from tokirecur.tui import _cleanup
+
+    out = _Console()
+    restored = []
+    monkeypatch.setattr(_cleanup, "os", types.SimpleNamespace(name="nt"))
+    monkeypatch.setattr(_cleanup, "sys", types.SimpleNamespace(stdout=out))
+    monkeypatch.setattr(_cleanup, "enable_windows_vt_output", lambda: False)
+    monkeypatch.setattr(
+        _cleanup, "restore_windows_modes",
+        lambda modes: restored.append(modes),
+    )
+    monkeypatch.setattr(_cleanup, "_original_windows_mode", ((2, 10), (3, 11)))
+    _cleanup.restore_now()
+    assert out.getvalue() == ""
+    assert restored == [((2, 10), (3, 11))]
+
+
+def test_restore_now_windows_writes_reset_only_when_vt_enabled(monkeypatch):
+    import types
+
+    from tokirecur.tui import _cleanup
+
+    out = _Console()
+    events = []
+    monkeypatch.setattr(_cleanup, "os", types.SimpleNamespace(name="nt"))
+    monkeypatch.setattr(_cleanup, "sys", types.SimpleNamespace(stdout=out))
+    monkeypatch.setattr(_cleanup, "enable_windows_vt_output", lambda: True)
+    monkeypatch.setattr(
+        _cleanup, "restore_windows_modes",
+        lambda modes: events.append(("restore", modes)),
+    )
+    monkeypatch.setattr(_cleanup, "_original_windows_mode", ((2, 10), (3, 11)))
+    original_write = _cleanup._write_reset
+
+    def tracked_write(stream):
+        events.append(("reset", None))
+        original_write(stream)
+
+    monkeypatch.setattr(_cleanup, "_write_reset", tracked_write)
+    _cleanup.restore_now()
+    assert "\x1b[?1049l" in out.getvalue()
+    assert events == [("reset", None), ("restore", ((2, 10), (3, 11)))]
 
 
 def test_stdout_fileno_falls_back_for_textual_sentinel(monkeypatch):
@@ -135,7 +199,7 @@ def test_restore_now_ignores_negative_descriptor(monkeypatch):
     monkeypatch.setattr(sys, "stdout", captured)
 
     _cleanup.restore_now()
-    assert "\x1b[?1049l" in captured.getvalue()
+    assert captured.getvalue() == ""
 
 
 def test_signal_handlers_skip_when_already_installed(monkeypatch):

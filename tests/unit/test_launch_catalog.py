@@ -121,6 +121,11 @@ def test_claude_lean_flags_are_opt_in(monkeypatch, tmp_path):
     assert lean[:2] == ["claude", "--settings"]
 
 
+def test_builtin_toki_chat_is_available_without_path_shim(monkeypatch):
+    monkeypatch.setattr("tokirecur.launch_catalog.shutil.which", lambda _: None)
+    assert unavailable_reason(get_launch_app("toki")) is None
+
+
 def test_dsh_availability_honors_dsh_home(monkeypatch, tmp_path):
     home = tmp_path / "dsh-home"
     (home / "profiles" / "tui").mkdir(parents=True)

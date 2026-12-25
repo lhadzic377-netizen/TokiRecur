@@ -9,7 +9,7 @@ import pytest
 
 from tokirecur import ctl
 from tokirecur.tui import launcher as launcher_mod
-from tokirecur.tui.launcher import LAUNCH_APPS, LauncherApp, _settings_rows, display_title
+from tokirecur.tui.launcher import LAUNCH_APPS, LauncherApp, _settings_rows
 
 pytestmark = pytest.mark.usefixtures("offline_launcher")
 
@@ -67,7 +67,7 @@ async def test_small_launcher_stays_responsive_during_status_poll(monkeypatch):
             assert app.launch_idx == 1
             lines = app._render().plain.splitlines()
             assert lines[0].strip() == "TOKI RECUR"
-            assert any("▌ " + display_title(LAUNCH_APPS[1]) in line for line in lines)
+            assert any("▌ " + LAUNCH_APPS[1].title in line for line in lines)
             assert all(cell_len(line) < 50 for line in lines)
             assert len(lines) <= app.pane.size.height
             assert app.footer.content_size.height == 1
@@ -94,13 +94,12 @@ def test_antigravity_row_says_it_routes_through_the_daemon(tmp_path, monkeypatch
             )
             await pilot.pause()
             lines = [str(line) for line in app._render_launchers(80)]
-            detail = app._render_detail().plain
-        return lines, detail
+        return lines
 
-    lines, detail = asyncio.run(run_app())
-    assert any("▌ Antigravity" in line for line in lines)
-    assert "Through the daemon" in detail
-    assert "llama-server" not in detail
+    lines = asyncio.run(run_app())
+    assert any("Launch Antigravity" in line for line in lines)
+    assert any("· daemon" in line for line in lines)
+    assert not any("· raw" in line for line in lines)
 
 
 def test_antigravity_mode_key_refuses_raw(tmp_path, monkeypatch):
@@ -157,9 +156,9 @@ def test_launcher_warns_when_restart_pending_marker_present(tmp_path, monkeypatc
 
 
 def test_enter_launches_pinned_model(monkeypatch):
-    # The second row is the desktop app. Whether it is installed on the machine
-    # running the test is not what this test is about, so say it is.
-    monkeypatch.setattr("tokirecur.tui.launcher.unavailable_reason", lambda app: None)
+    # Availability depends on whether the host's PATH includes a client
+    # executable; this test is about Enter wiring, so keep it deterministic.
+    monkeypatch.setattr(launcher_mod, "unavailable_reason", lambda app: None)
     calls = []
 
     def on_launch(interface, client, model):
@@ -233,7 +232,7 @@ def test_launcher_opens_empty_registry():
     assert app.pinned is None
 
 
-def test_renders_big_yellow_wordmark(monkeypatch):
+def test_renders_big_yellow_wordmark():
     """A bold yellow TOKI wordmark in real letterforms (pyfiglet
     standard font) anchors the top of the launcher."""
     async def run_app():
@@ -243,9 +242,6 @@ def test_renders_big_yellow_wordmark(monkeypatch):
             rendered = str(app.pane.render())
         return rendered
 
-    # The poster is the form for a terminal that cannot show the compact
-    # wordmark's exact colours.
-    monkeypatch.setattr("tokirecur.tui.brand.truecolor", lambda console=None: False)
     rendered = asyncio.run(run_app())
     # Figlet 'standard' uses slashes and pipes to draw the letterforms.
     # Both the T's underscore top stroke and the O's vertical bars
@@ -254,8 +250,8 @@ def test_renders_big_yellow_wordmark(monkeypatch):
     assert "\\" in rendered or "/" in rendered
     # App titles must still appear below the wordmark.
     assert "Chat" in rendered
-    assert "OpenCode" in rendered
-    assert "MiMo Code" in rendered
+    assert "Launch OpenCode" in rendered
+    assert "Launch MiMo Code" in rendered
     # No solid-block approximation.
     assert "█████" not in rendered
 
@@ -1251,3 +1247,395 @@ def test_a_failed_install_keeps_the_model_on_its_build(
 
     assert asyncio.run(run_app()) is None
     assert ctl.get_model(name).binary == before
+
+
+# ── Missing harness install flow ──────────────────────────────────────
+
+
+def _select_app(app, key: str) -> None:
+    app.launch_idx = next(i for i, a in enumerate(LAUNCH_APPS) if a.key == key)
+
+
+def test_missing_selected_row_offers_enter_to_install(monkeypatch):
+    def availability(app):
+        return "opencode not installed" if app.key == "opencode" else None
+
+    monkeypatch.setattr(launcher_mod, "unavailable_reason", availability)
+
+    async def run_app():
+        app = LauncherApp()
+        async with app.run_test(size=(100, 34)) as pilot:
+            await pilot.pause()
+            _select_app(app, "opencode")
+            await pilot.pause()
+            return app, [str(line) for line in app._render_launchers(100)]
+
+    _, lines = asyncio.run(run_app())
+    assert any("opencode not installed — Enter to install" in line for line in lines)
+
+
+def test_enter_on_missing_harness_installs_then_launches(monkeypatch):
+    from textual.widgets import Button
+
+    from tokirecur import harness_install
+
+    state = {"installed": False}
+
+    def availability(app):
+        if app.key == "opencode" and not state["installed"]:
+            return "opencode not installed"
+        return None
+
+    monkeypatch.setattr(launcher_mod, "unavailable_reason", availability)
+    installs: list[str] = []
+
+    def fake_install(key, *, windows=None, cancel=None, on_output=None, timeout_s=900.0):
+        installs.append(key)
+        if on_output:
+            on_output("downloading OpenCode")
+        state["installed"] = True
+        return harness_install.InstallResult(
+            key, "OpenCode", ok=True,
+            message="Installed OpenCode to /tmp/opencode",
+            binary_path="/tmp/opencode",
+        )
+
+    monkeypatch.setattr(
+        launcher_mod.harness_install_mod, "install_harness", fake_install,
+    )
+    # The seeded registry's weights are not on this machine; this test is
+    # about the install -> launch wiring, not the file check.
+    monkeypatch.setattr(
+        launcher_mod.LauncherApp, "_missing_file_reason", lambda self, name: None,
+    )
+    calls = []
+
+    def on_launch(interface, client, model):
+        calls.append((interface, client, model))
+        return {"interface": interface, "client": client, "model": model}
+
+    async def run_app():
+        app = LauncherApp(on_launch=on_launch)
+        async with app.run_test(size=(100, 34)) as pilot:
+            await pilot.pause()
+            _select_app(app, "opencode")
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, launcher_mod.HarnessInstallScreen)
+            body = screen._body_text().plain
+            assert "INSTALL OPENCODE" in body
+            assert "https://opencode.ai/docs/" in body
+            assert "curl -fsSL https://opencode.ai/v2/install | bash" in body
+            assert "Installing" not in body
+            install_btn = screen.query_one("#harness-install", Button)
+            assert install_btn.label == "Install"
+            assert calls == []
+            await pilot.press("enter")
+            for _ in range(100):
+                await pilot.pause()
+                if calls:
+                    break
+        return app
+
+    app = asyncio.run(run_app())
+    assert installs == ["opencode"]
+    assert calls and calls[0][1] == "opencode"
+    assert app._client_status["opencode"][0] is None
+
+
+def test_install_modal_escape_cancels_without_installing(monkeypatch):
+    monkeypatch.setattr(
+        launcher_mod, "unavailable_reason",
+        lambda app: "opencode not installed" if app.key == "opencode" else None,
+    )
+    called = []
+    monkeypatch.setattr(
+        launcher_mod.harness_install_mod, "install_harness",
+        lambda *a, **kw: called.append(1),
+    )
+    launches = []
+
+    async def run_app():
+        app = LauncherApp(on_launch=lambda *a: launches.append(a))
+        async with app.run_test(size=(100, 34)) as pilot:
+            await pilot.pause()
+            _select_app(app, "opencode")
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            assert isinstance(app.screen, launcher_mod.HarnessInstallScreen)
+            await pilot.press("escape")
+            await pilot.pause()
+            assert not isinstance(app.screen, launcher_mod.HarnessInstallScreen)
+            assert launches == []
+
+    asyncio.run(run_app())
+    assert called == []
+
+
+def test_pool_install_dialog_requires_accept_button(monkeypatch):
+    from textual.widgets import Button
+
+    monkeypatch.setattr(
+        launcher_mod, "unavailable_reason",
+        lambda app: "pool not installed" if app.key == "pool" else None,
+    )
+    called = []
+    monkeypatch.setattr(
+        launcher_mod.harness_install_mod, "install_harness",
+        lambda *a, **kw: called.append(1),
+    )
+
+    async def run_app():
+        app = LauncherApp(on_launch=lambda *a: None)
+        async with app.run_test(size=(100, 34)) as pilot:
+            await pilot.pause()
+            _select_app(app, "pool")
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, launcher_mod.HarnessInstallScreen)
+            body = screen._body_text().plain
+            assert "https://poolside.ai/eula" in body
+            assert "Choosing 'Accept & install'" in body
+            button = screen.query_one("#harness-install", Button)
+            assert button.label == "Accept & install"
+            await pilot.press("escape")
+            await pilot.pause()
+            assert not isinstance(app.screen, launcher_mod.HarnessInstallScreen)
+
+    asyncio.run(run_app())
+    assert called == []
+
+
+def test_failed_harness_install_shows_error_and_stays_open(monkeypatch):
+    from tokirecur import harness_install
+
+    monkeypatch.setattr(
+        launcher_mod, "unavailable_reason",
+        lambda app: "opencode not installed" if app.key == "opencode" else None,
+    )
+    def fake_install(key, **kw):
+        on_output = kw.get("on_output")
+        if on_output:
+            on_output("Downloading OpenCode")
+            on_output("line two")
+        return harness_install.InstallResult(
+            key, "OpenCode", ok=False,
+            message="OpenCode installer failed: network unreachable",
+            output_tail=("line one", "line two"),
+        )
+
+    monkeypatch.setattr(
+        launcher_mod.harness_install_mod, "install_harness", fake_install,
+    )
+    launches = []
+
+    async def run_app():
+        app = LauncherApp(on_launch=lambda *a: launches.append(a))
+        async with app.run_test(size=(100, 34)) as pilot:
+            await pilot.pause()
+            _select_app(app, "opencode")
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            screen = app.screen
+            await pilot.press("enter")
+            for _ in range(100):
+                await pilot.pause()
+                if screen._state == "error":
+                    break
+            assert screen._state == "error"
+            assert isinstance(app.screen, launcher_mod.HarnessInstallScreen)
+            body = screen._body_text().plain
+            assert "network unreachable" in body
+            assert "line two" in body
+            assert "Esc close" in body
+            await pilot.press("escape")
+            await pilot.pause()
+            assert not isinstance(app.screen, launcher_mod.HarnessInstallScreen)
+        return app
+
+    asyncio.run(run_app())
+    assert launches == []
+
+
+def test_install_cancel_while_running_stops_worker(monkeypatch):
+    import threading
+    import time
+
+    from textual.widgets import Button
+
+    from tokirecur import harness_install
+
+    monkeypatch.setattr(
+        launcher_mod, "unavailable_reason",
+        lambda app: "opencode not installed" if app.key == "opencode" else None,
+    )
+    started = threading.Event()
+    cancelled = threading.Event()
+
+    def blocking_install(key, *, windows=None, cancel=None, on_output=None, timeout_s=900.0):
+        started.set()
+        if on_output:
+            for index in range(12):
+                on_output(f"working line {index}")
+        for _ in range(200):
+            if cancel is not None and cancel.is_set():
+                cancelled.set()
+                return harness_install.InstallResult(
+                    key, "OpenCode", ok=False, cancelled=True,
+                    message="Install cancelled.",
+                )
+            time.sleep(0.01)
+        return harness_install.InstallResult(key, "OpenCode", ok=False, message="timed out")
+
+    monkeypatch.setattr(
+        launcher_mod.harness_install_mod, "install_harness", blocking_install,
+    )
+
+    async def run_app():
+        app = LauncherApp(on_launch=lambda *a: None)
+        async with app.run_test(size=(100, 34)) as pilot:
+            await pilot.pause()
+            _select_app(app, "opencode")
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            screen = app.screen
+            await pilot.press("enter")
+            assert await asyncio.to_thread(started.wait, 3)
+            for _ in range(100):
+                await pilot.pause()
+                if screen._state == "running":
+                    break
+            screen._paint()
+            await pilot.pause()
+            cancel_btn = screen.query_one("#harness-cancel", Button)
+            install_btn = screen.query_one("#harness-install", Button)
+            dialog = screen.query_one("#harness-dialog")
+            assert install_btn.display is True
+            assert cancel_btn.region.height > 0
+            assert cancel_btn.region.bottom <= dialog.region.bottom
+            await pilot.press("escape")
+            for _ in range(200):
+                await pilot.pause()
+                if cancelled.is_set() and not isinstance(
+                    app.screen, launcher_mod.HarnessInstallScreen
+                ):
+                    break
+            assert cancelled.is_set()
+            assert not isinstance(app.screen, launcher_mod.HarnessInstallScreen)
+
+    asyncio.run(run_app())
+
+
+def test_manual_desktop_prompt_explains_no_auto_install(monkeypatch):
+
+    called = []
+    monkeypatch.setattr(
+        launcher_mod, "unavailable_reason",
+        lambda app: "tokirecur not installed" if app.key == "tokirecur" else None,
+    )
+    monkeypatch.setattr(
+        launcher_mod.harness_install_mod, "install_harness",
+        lambda *a, **kw: called.append(1),
+    )
+
+    async def run_app():
+        app = LauncherApp(on_launch=lambda *a: None)
+        async with app.run_test(size=(100, 34)) as pilot:
+            await pilot.pause()
+            _select_app(app, "tokirecur")
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, launcher_mod.HarnessInstallScreen)
+            assert screen._state == "manual"
+            body = screen._body_text().plain
+            assert "TokiRecur Desktop is a separate app" in body
+            assert list(screen.query("#harness-install")) == []
+            await pilot.press("enter")
+            await pilot.pause()
+            assert not isinstance(app.screen, launcher_mod.HarnessInstallScreen)
+
+    asyncio.run(run_app())
+    assert called == []
+
+
+def test_opencode_windows_shows_manual_download_note(monkeypatch):
+    from tokirecur import harness_install
+
+    spec = harness_install.install_spec_for(
+        next(a for a in LAUNCH_APPS if a.key == "opencode")
+    )
+    screen = launcher_mod.HarnessInstallScreen(
+        next(a for a in LAUNCH_APPS if a.key == "opencode"),
+        spec, "opencode not installed", windows=True,
+    )
+    assert screen._state == "manual"
+    body = screen._body_text().plain
+    assert "standalone binary" in body
+    assert "https://opencode.ai/docs/" in body
+
+
+def test_dsh_profile_missing_explains_without_reinstall(monkeypatch):
+    monkeypatch.setattr(
+        launcher_mod, "unavailable_reason",
+        lambda app: "required profile not installed" if app.key == "dsh" else None,
+    )
+    monkeypatch.setattr(
+        launcher_mod.shutil, "which",
+        lambda name: "/usr/bin/dsh" if name == "dsh" else None,
+    )
+    called = []
+    monkeypatch.setattr(
+        launcher_mod.harness_install_mod, "install_harness",
+        lambda *a, **kw: called.append(1),
+    )
+
+    async def run_app():
+        app = LauncherApp(on_launch=lambda *a: None)
+        async with app.run_test(size=(100, 34)) as pilot:
+            await pilot.pause()
+            _select_app(app, "dsh")
+            await pilot.pause()
+            await pilot.press("enter")
+            await pilot.pause()
+            screen = app.screen
+            assert isinstance(screen, launcher_mod.HarnessInstallScreen)
+            assert screen._state == "manual"
+            body = screen._body_text().plain
+            assert "not a built-in tui profile" in body
+
+    asyncio.run(run_app())
+    assert called == []
+
+
+def test_client_status_is_keyed_per_row_not_client(monkeypatch):
+    """dsh and dsh-web share the dsh client; the web row must not hide
+    the chat row's missing reason."""
+    monkeypatch.setattr(
+        launcher_mod, "unavailable_reason",
+        lambda app: "dsh not installed" if app.key == "dsh" else None,
+    )
+    monkeypatch.setattr(launcher_mod.shutil, "which", lambda name: None)
+
+    async def run_app():
+        app = LauncherApp()
+        async with app.run_test(size=(100, 34)) as pilot:
+            await pilot.pause()
+            app._client_status = {
+                "dsh": ("dsh not installed", None),
+                "dsh-web": (None, None),
+            }
+            _select_app(app, "dsh")
+            await pilot.pause()
+            return [str(line) for line in app._render_launchers(100)]
+
+    lines = asyncio.run(run_app())
+    assert any("dsh not installed — Enter to install" in line for line in lines)

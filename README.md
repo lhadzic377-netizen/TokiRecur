@@ -27,6 +27,18 @@ Run the command for your shell as your normal user. You'll need **Python 3.10 or
 curl -fsSL https://raw.githubusercontent.com/lhadzic377-netizen/TokiRecur/main/scripts/install-curl.sh | bash
 ```
 
+On Apple Silicon macOS, a self-contained arm64 zip (bundled wheel +
+installer, with online and optional Python 3.12/3.13/3.15 offline
+wheelhouses) is built with `scripts/package-macos.sh`; see
+[macOS Apple Silicon instructions](scripts/macos/README-MACOS.md). On
+Linux x86_64, `scripts/package-linux.sh` builds the equivalent zip with
+manylinux x86_64 wheelhouses; see the
+[Linux instructions](scripts/linux/README-LINUX.md) and
+[cluster guide](scripts/linux/README-CLUSTER.md). The per-user installer
+adds `~/.local/bin` to the bash, zsh and sh startup profiles (plus sh on
+Linux) and resolves `toki` and `tokirecur` in a fresh terminal without
+administrator rights.
+
 **Windows (PowerShell)**
 
 ```powershell
@@ -37,7 +49,7 @@ The installers track `main` by default and install or update `toki`, `tokirecur`
 
 They don't download model weights, install Torch, start services, or change agent configs or the model registry. If `toki` isn't on PATH, use the executable path printed by the installer. Open a new terminal after updating so the shell picks up the new command path.
 
-[Install guide](https://tokirecur.com/docs/install) · [Release downloads](https://github.com/lhadzic377-netizen/TokiRecur/releases) · [Windows x64 offline bundle instructions](scripts/windows/README-WINDOWS.md)
+[Install guide](https://tokirecur.com/docs/install) · [Release downloads](https://github.com/lhadzic377-netizen/TokiRecur/releases) · [Windows x64 offline bundle instructions](scripts/windows/README-WINDOWS.md) · [macOS Apple Silicon instructions](scripts/macos/README-MACOS.md) · [Linux x86_64 instructions](scripts/linux/README-LINUX.md) · [Linux CUDA and cluster guide](scripts/linux/README-CLUSTER.md)
 
 ## Quick start
 
@@ -56,7 +68,7 @@ Use `toki web` for browser chat or `toki` for the model and agent launcher. `--u
   <a href="site/img/launcher-live.webp"><img src="docs/readme-launcher.png" width="640" alt="Real Toki Recur terminal launcher showing a local GGUF model, the coding agent menu, and running llama-server and daemon status"></a>
 </p>
 
-Run `toki` to open this launcher. Pick a local model and start an installed coding agent from the same menu. See the [launcher guide](https://tokirecur.com/docs/interfaces#launcher) for keyboard shortcuts and model settings.
+Run `toki` to open this launcher. Pick a local model and start an installed coding agent from the same menu. A coding agent that is not installed is marked in the list: press Enter on it and confirm to install it from its official source, with live output in the dialog (Esc cancels). See the [launcher guide](https://tokirecur.com/docs/interfaces#launcher) for keyboard shortcuts and model settings.
 
 ## What can you do with Toki Recur?
 
@@ -112,7 +124,7 @@ These are workload-specific results, not an end-to-end speedup guarantee. Reuse 
 
 ### Does Toki Recur work on Linux, macOS, and Windows?
 
-Yes, with a compatible Python and llama-server build. CPU, CUDA, ROCm, Vulkan, Metal, SYCL, and OpenVINO availability depends on the OS, architecture, drivers, and upstream release assets. On Windows, use `$env:TOKI_CLI = '1'` in PowerShell if you need the plain terminal launcher or chat instead of the full-screen UI. The optional MLX serving path on Apple Silicon does not provide llama-server KV prefix reuse. See the [platform and backend guide](https://tokirecur.com/docs/install#platforms).
+Yes, with a compatible Python and llama-server build. CPU, CUDA, ROCm, Vulkan, Metal, SYCL, and OpenVINO availability depends on the OS, architecture, drivers, and upstream release assets. On Windows, use `$env:TOKI_CLI = '1'` in PowerShell if you need the plain terminal launcher or chat instead of the full-screen UI. On macOS, Apple Silicon is tested with Python 3.12, 3.13 and 3.15 (arm64); the universal Metal `llama-server` build also runs CPU-only with `TOKI_NGL=0` (or `--device none`), and the [macOS instructions](scripts/macos/README-MACOS.md) cover the per-user installer, PATH setup, offline packages and troubleshooting. On Linux x86_64, Debian 13 with CUDA is tested on a 2× NVIDIA L4 node: Python 3.12/3.13/3.15, a CUDA `llama-server` (including `ggml-rpc-server`), single-GPU and multi-GPU layer/tensor splits, CPU-only mode, and a cluster v1 with authenticated workers, a coordinator, replica placement and pooled-VRAM RPC across both L4s; see the [Linux instructions](scripts/linux/README-LINUX.md) and [cluster guide](scripts/linux/README-CLUSTER.md). The optional MLX serving path on Apple Silicon does not provide llama-server KV prefix reuse. See the [platform and backend guide](https://tokirecur.com/docs/install#platforms).
 
 ### Can I pin the install or download a specific model revision?
 

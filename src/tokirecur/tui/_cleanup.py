@@ -23,7 +23,12 @@ import os
 import signal
 import sys
 
-from ._terminal import prepare_windows_input, restore_windows_modes, windows_modes
+from ._terminal import (
+    enable_windows_vt_output,
+    prepare_windows_input,
+    restore_windows_modes,
+    windows_modes,
+)
 
 # All escape sequences we write on cleanup. Order matters: cursor-on
 # before SGR-reset so the user sees a visible caret; alt-screen-leave
@@ -94,10 +99,56 @@ def _snapshot_terminal_state(fileno: int) -> None:
             _original_windows_mode = None
 
 
+def _stream_for_reset():
+    """The stdout stream to write reset sequences to, or None.
+
+    Redirected output (a file or pipe) must never receive literal ANSI
+    escapes. During a Textual run ``sys.stdout`` may be its swapped
+    stream with fileno -1; the real terminal lives in ``sys.__stdout__``.
+    """
+    out = sys.stdout
+    try:
+        if out is not None and out.fileno() == -1:
+            out = sys.__stdout__
+    except (OSError, ValueError, AttributeError):
+        pass
+    if out is None:
+        return None
+    if os.name == "posix":
+        fileno = _stdout_fileno()
+        if fileno is None:
+            return None
+        try:
+            if not os.isatty(fileno):
+                return None
+        except (OSError, ValueError, AttributeError):
+            return None
+        return out
+    if os.name == "nt":
+        try:
+            if not out.isatty():
+                return None
+        except (OSError, ValueError, AttributeError):
+            return None
+        return out
+    try:
+        return out if out.isatty() else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _write_reset(out: object) -> None:
+    try:
+        out.write("".join(_RESET_SEQ))
+        out.flush()
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
 def restore_now() -> None:
     """Restore terminal to a sane state. Idempotent — calling twice
-    is harmless and writes the same escape sequences again. Safe to
-    call when stdout isn't a tty (the escape codes go nowhere)."""
+    is harmless. Reset sequences are written only for a real terminal
+    that can display them; redirected stdout stays clean."""
     if os.name == "posix" and _original_termios is not None:
         try:
             import termios
@@ -109,24 +160,31 @@ def restore_now() -> None:
         except (OSError, ValueError, termios.error):
             pass
 
-    try:
-        out = sys.stdout
-        try:
-            if out.fileno() == -1:
-                out = sys.__stdout__
-        except (OSError, ValueError, AttributeError):
-            pass
-        if out is not None:
-            out.write("".join(_RESET_SEQ))
-            out.flush()
-    except (OSError, ValueError, AttributeError):
-        pass
-    finally:
-        if os.name == "nt" and _original_windows_mode:
+    if os.name == "nt":
+        restore_after = _original_windows_mode
+        if restore_after is None:
             try:
-                restore_windows_modes(_original_windows_mode)
-            except OSError:
-                pass
+                restore_after = windows_modes()
+            except (OSError, AttributeError):
+                restore_after = None
+        try:
+            out = _stream_for_reset()
+            # Enable VT output just for the reset, then restore the saved
+            # console modes in finally. No console (redirected stdout) or
+            # no VT support -> write nothing rather than literal escapes.
+            if out is not None and enable_windows_vt_output():
+                _write_reset(out)
+        finally:
+            if restore_after:
+                try:
+                    restore_windows_modes(restore_after)
+                except (OSError, AttributeError):
+                    pass
+        return
+
+    out = _stream_for_reset()
+    if out is not None:
+        _write_reset(out)
 
 
 def finish() -> None:

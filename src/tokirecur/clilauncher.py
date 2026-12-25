@@ -17,9 +17,10 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 import webbrowser
 
-from . import winproc
+from . import harness_install, winproc
 from .launch_catalog import LAUNCH_APPS, get_launch_app, unavailable_reason
 
 _AGENT_APPS = tuple(
@@ -206,7 +207,7 @@ def switch_model() -> None:
 
 def run_cli_launcher() -> int:
     """Plain CLI stand-in for the Textual launcher. Returns exit code."""
-    if os.name == "nt":
+    if os.name == "nt" and sys.stdout.isatty():
         os.system("")
     from . import diagnose
     from .clichat import run_cli_chat
@@ -260,6 +261,7 @@ def run_cli_launcher() -> int:
             print(f"  invalid pick — enter a number 1-{hi}.")
             continue
         _launch_agent(AGENTS[idx][0])
+        agents_available = {app: _agent_available(app) for app, _, _ in AGENTS}
 
 
 def _open_web_dashboards() -> None:
@@ -292,7 +294,12 @@ def _open_web_dashboards() -> None:
             argv, url = [], None
         if url and not _port_open(_url_port(url)):
             print(f"starting toki web UI ({url})...")
-            binary = _find_binary("toki")
+            # On Windows `toki` is self-launched with the running
+            # interpreter; the shim need not exist on PATH in an old shell.
+            binary = (
+                sys.executable if winproc.IS_WINDOWS
+                else _find_binary("toki")
+            )
             if binary:
                 try:
                     subprocess.Popen(
@@ -376,6 +383,56 @@ def _find_binary(app: str) -> str | None:
     return None
 
 
+def _offer_install(launch, reason: str) -> bool:
+    """Offer the official installer for a missing harness; True when it worked."""
+    spec = harness_install.install_spec_for(launch)
+    manual = harness_install.manual_hint(launch.key)
+    if spec is None:
+        if manual:
+            print(f"  {manual}")
+        return False
+    plan = harness_install.plan_for(spec)
+    if plan.manual_note:
+        print(f"  {plan.manual_note}")
+        return False
+    if (
+        spec.key == "dsh"
+        and reason == "required profile not installed"
+        and _find_binary(spec.binary)
+    ):
+        print(f"  {spec.post_install_note}")
+        return False
+    print()
+    print(f"{launch.title} is not installed ({reason}).")
+    print(f"Official source: {spec.docs_url}")
+    print(f"Command: {plan.display}")
+    print(f"Note: {spec.notes}")
+    if spec.requires_eula:
+        print(f"Installing requires accepting the EULA: {spec.eula_url}")
+        prompt = f"Accept the EULA and install {spec.title}? [y/N]> "
+    else:
+        prompt = f"Install {spec.title} now? [y/N]> "
+    try:
+        raw = input(prompt).strip().lower()
+    except EOFError:
+        print()
+        return False
+    if raw not in ("y", "yes"):
+        print("  install skipped.")
+        return False
+    print(f"Installing {spec.title}...")
+    result = harness_install.install_harness(
+        spec.key,
+        on_output=lambda line: print(f"  {line}", flush=True),
+    )
+    print(f"  {result.message}")
+    if not result.ok:
+        return False
+    if _availability_reason(launch) is not None:
+        return False
+    return True
+
+
 def _launch_agent(app: str) -> None:
     launch = get_launch_app(app)
     if launch is None:
@@ -383,8 +440,11 @@ def _launch_agent(app: str) -> None:
         return
     reason = _availability_reason(launch)
     if reason is not None:
-        print(f"cannot launch {app}: {reason}")
-        return
+        offered = _offer_install(launch, reason)
+        current = _availability_reason(launch)
+        if not offered or current is not None:
+            print(f"cannot launch {app}: {current or reason}")
+            return
     ctl = _ctl()
     spec = _active_spec() if launch.model_binding else None
     if launch.model_binding:

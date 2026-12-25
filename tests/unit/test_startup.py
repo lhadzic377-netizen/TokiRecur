@@ -425,7 +425,7 @@ def test_daemon_reachable_requires_matching_live_backend(env, monkeypatch):
     monkeypatch.delenv("TOKI_AUTH_TOKEN", raising=False)
     calls = []
 
-    def fake_get(url, timeout=2.0, headers=None):
+    def fake_get(url, timeout=2.0, headers=None, **kwargs):
         calls.append((url, headers))
         if url.endswith("/healthz"):
             return _FakeResp(200)
@@ -439,7 +439,7 @@ def test_daemon_reachable_requires_matching_live_backend(env, monkeypatch):
     # Wrong backend (stale daemon pointing at an old llama) → not reachable.
     monkeypatch.setattr(
         ctl.httpx, "get",
-        lambda url, timeout=2.0, headers=None: _FakeResp(
+        lambda url, timeout=2.0, headers=None, **kwargs: _FakeResp(
             200, {"status": "ok", "backend": "http://127.0.0.1:9999"}
         ),
     )
@@ -448,7 +448,7 @@ def test_daemon_reachable_requires_matching_live_backend(env, monkeypatch):
     # Dead backend (status unreachable) → not reachable.
     monkeypatch.setattr(
         ctl.httpx, "get",
-        lambda url, timeout=2.0, headers=None: _FakeResp(
+        lambda url, timeout=2.0, headers=None, **kwargs: _FakeResp(
             200, {"status": "unreachable", "backend": spec.llama_url}
         ),
     )
@@ -457,14 +457,14 @@ def test_daemon_reachable_requires_matching_live_backend(env, monkeypatch):
     # Old-code daemon that cannot state its backend → not reachable.
     monkeypatch.setattr(
         ctl.httpx, "get",
-        lambda url, timeout=2.0, headers=None: _FakeResp(200, {"status": "ok"}),
+        lambda url, timeout=2.0, headers=None, **kwargs: _FakeResp(200, {"status": "ok"}),
     )
     assert ctl.daemon_reachable(spec) is False
 
     # healthz down → not reachable.
     monkeypatch.setattr(
         ctl.httpx, "get",
-        lambda url, timeout=2.0, headers=None: _FakeResp(500),
+        lambda url, timeout=2.0, headers=None, **kwargs: _FakeResp(500),
     )
     assert ctl.daemon_reachable(spec) is False
 
@@ -474,7 +474,7 @@ def test_daemon_reachable_sends_auth_token_when_configured(env, monkeypatch):
     monkeypatch.setenv("TOKI_AUTH_TOKEN", "sekrit")
     seen = {}
 
-    def fake_get(url, timeout=2.0, headers=None):
+    def fake_get(url, timeout=2.0, headers=None, **kwargs):
         seen["headers"] = headers
         return _FakeResp(200, {"status": "ok", "backend": spec.llama_url})
 
@@ -514,7 +514,7 @@ def test_takeover_stale_daemon_ignores_non_daemon_listener(env, monkeypatch):
     monkeypatch.setattr(ctl, "daemon_pid", lambda spec: None)
     monkeypatch.setattr(
         ctl.httpx, "get",
-        lambda url, timeout=2.0: _FakeResp(404),  # not a daemon healthz
+        lambda url, timeout=2.0, **kwargs: _FakeResp(404),  # not a daemon healthz
     )
     killed = []
 
@@ -537,7 +537,7 @@ def test_takeover_stale_daemon_stops_foreign_stale_daemon(env, monkeypatch):
     monkeypatch.setattr(ctl, "daemon_pid", lambda spec: None)
     monkeypatch.setattr(
         ctl.httpx, "get",
-        lambda url, timeout=2.0: _FakeResp(200, {"status": "ok"}),  # daemon
+        lambda url, timeout=2.0, **kwargs: _FakeResp(200, {"status": "ok"}),  # daemon
     )
     signalled = []
 
@@ -601,7 +601,7 @@ def test_start_model_writes_effective_ctx(env, monkeypatch, slot_ctx):
     class Probe:
         status_code = 200
 
-    monkeypatch.setattr(ctl.httpx, "get", lambda url, timeout=2.0: Probe())
+    monkeypatch.setattr(ctl.httpx, "get", lambda url, timeout=2.0, **kwargs: Probe())
     ctl.start_model(spec)
     effective = int((spec.state_dir() / "effective_ctx.txt").read_text())
     assert effective == slot_ctx

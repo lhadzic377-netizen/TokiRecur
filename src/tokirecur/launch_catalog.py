@@ -248,6 +248,11 @@ def configured_provider_model(client: str) -> str | None:
 def unavailable_reason(app: LaunchApp) -> str | None:
     if app.interface == "web":
         return None
+    # The built-in Chat/TUI row is this program; Windows resolves it with
+    # the running interpreter (winproc.resolve_argv), so it must not be
+    # disabled when the `toki` shim is missing from an older shell's PATH.
+    if app.client == "toki":
+        return None
     command = app.command or app.client
     if shutil.which(command) is None:
         return f"{command} not installed"

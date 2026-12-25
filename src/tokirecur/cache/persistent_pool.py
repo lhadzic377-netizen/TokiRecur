@@ -80,7 +80,7 @@ class PersistentSlotPool:
         """Find a free slot. llama-server exposes slot IDs via /slots.
         We use the first slot that's not currently processing."""
         try:
-            r = httpx.get(f"{self.llama_base_url}/slots", timeout=2.0)
+            r = httpx.get(f"{self.llama_base_url}/slots", timeout=2.0, trust_env=False)
             r.raise_for_status()
             slots = r.json()
             for s in slots:
@@ -96,6 +96,7 @@ class PersistentSlotPool:
             f"{self.llama_base_url}/slots/{slot_id}",
             json=[{"slot_id": slot_id, "action": "save", "filename": filename}],
             timeout=30.0,
+            trust_env=False,
         )
         r.raise_for_status()
         return r.json()[0]
@@ -106,6 +107,7 @@ class PersistentSlotPool:
             f"{self.llama_base_url}/slots/{slot_id}",
             json=[{"slot_id": slot_id, "action": "restore", "filename": filename}],
             timeout=30.0,
+            trust_env=False,
         )
         r.raise_for_status()
         return r.json()[0]

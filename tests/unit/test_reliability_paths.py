@@ -90,11 +90,13 @@ def test_windows_cleanup_emits_reset_before_reverting_console_modes(monkeypatch)
 
     order = []
     out = types.SimpleNamespace(
-        fileno=lambda: 1, write=lambda _: order.append("reset"), flush=lambda: None,
+        fileno=lambda: 1, write=lambda _: order.append("reset"),
+        flush=lambda: None, isatty=lambda: True,
     )
     monkeypatch.setattr(_cleanup, "os", types.SimpleNamespace(name="nt"))
     monkeypatch.setattr(_cleanup, "sys", types.SimpleNamespace(stdout=out))
     monkeypatch.setattr(_cleanup, "_original_windows_mode", ((2, 10), (3, 11)))
+    monkeypatch.setattr(_cleanup, "enable_windows_vt_output", lambda: True)
     monkeypatch.setattr(_cleanup, "restore_windows_modes", lambda modes: order.extend(modes))
     _cleanup.restore_now()
     assert order == ["reset", (2, 10), (3, 11)]

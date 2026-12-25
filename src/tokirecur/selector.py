@@ -546,7 +546,9 @@ def _open_browser(url: str) -> None:
 def _gateway_up() -> bool:
     try:
         import httpx
-        return httpx.get("http://127.0.0.1:18789/", timeout=2.0).status_code == 200
+        return httpx.get(
+            "http://127.0.0.1:18789/", timeout=2.0, trust_env=False,
+        ).status_code == 200
     except Exception:
         return False
 
@@ -715,10 +717,11 @@ def _open_dsh_log(log_path: str):
     """
     Path(log_path).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd = os.open(log_path, os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600)
-    try:
-        os.fchmod(fd, 0o600)
-    except OSError:
-        pass
+    if os.name != "nt":
+        try:
+            os.fchmod(fd, 0o600)
+        except (OSError, AttributeError):
+            pass
     return os.fdopen(fd, "ab")
 
 

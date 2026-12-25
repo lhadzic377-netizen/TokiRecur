@@ -1,13 +1,10 @@
-/* Toki Recur TUI - themed by variables, not by colours.
+/* Toki Recur TUI — themed by variables, not by colours.
  *
  * Every colour here is a variable: Textual's own design tokens
- * ($background, $surface, $text, $primary) plus the slots Textual has no
- * name for ($muted, $border-hi, $accent-dim, $block, $field, $sunken).
- * They are resolved from the active palette, so this file is the same
- * for every theme and no colour is ever frozen into it.
- *
- * The screen is flat tone steps and no borders: the canvas, one step up
- * for the side panels, and the brightest surface for the composer. */
+ * ($background, $surface, $text, $primary, $border) plus the slots
+ * Textual has no name for ($muted, $border-hi, $accent-dim). They are
+ * resolved from the active palette, so this file is the same for every
+ * theme and no colour is ever frozen into it. */
 
 Screen {
     background: $background;
@@ -18,116 +15,73 @@ Screen {
     height: 1fr;
 }
 
-#sidebar {
-    width: 28;
-    height: 100%;
-    background: $sunken;
+#chat-container {
+    height: 1fr;
     padding: 1 2;
-}
-
-#info {
-    width: 32;
-    height: 100%;
-    background: $surface;
-    padding: 1 2;
-}
-
-#chat-column {
-    width: 1fr;
-    height: 100%;
     background: $background;
 }
 
 #chat {
     height: 1fr;
     background: $background;
-    padding: 1 3 0 3;
-    border: none;
+    border: round $border;
+    padding: 0 1;
     scrollbar-color: $border-hi $background;
-    scrollbar-color-hover: $muted $background;
-    scrollbar-color-active: $muted $background;
-    scrollbar-background: $background;
-    scrollbar-background-hover: $background;
-    scrollbar-background-active: $background;
     scrollbar-size-vertical: 1;
 }
 
-#composer {
-    height: 3;
-    margin: 1 3 1 3;
-    padding: 1 2;
-    background: $field;
-    layout: horizontal;
+#chat:focus-within {
+    border: round $border-hi;
 }
 
-#prompt-mark {
-    width: 2;
-    height: 1;
-    background: $field;
-    color: $primary;
-    text-style: bold;
+#bottom-panel {
+    /* The bar and the prompt, stacked. Two bottom-docked widgets would
+       both be placed at the bottom edge and would overlap. */
+    dock: bottom;
+    height: 5;
+    background: $surface;
 }
 
 #input {
-    width: 1fr;
-    height: 1;
-    padding: 0;
-    border: none;
-    background: $field;
-    color: $text;
+    dock: none;
+    margin: 0 1;
+    background: $surface;
+    border: round $border-hi;
+    height: 3;
 }
 
 #input:focus {
-    border: none;
-    background: $field;
-    background-tint: transparent;
+    border: round $primary;
 }
 
-#input > .input--placeholder {
-    color: $muted;
+#sidebar {
+    background: $surface;
+    border-right: round $border-hi;
+    width: 22;
+}
+
+#info {
+    background: $surface;
+    border-left: round $border-hi;
+}
+
+.compact-chat #sidebar {
+    display: none;
+}
+
+.compact-chat #chat-container {
+    padding: 0 1;
 }
 
 #status-bar {
-    height: 1;
-    background: $surface;
+    dock: none;
+    background: $background;
     color: $muted;
-}
-
-/* The command palette (Ctrl+K) in the same tone steps: Textual's own
- * stylesheet gives it a darker-than-panel black. */
-CommandPalette > Vertical {
-    background: $surface;
-}
-
-CommandPalette > Vertical:dark {
-    background: $surface;
-}
-
-CommandPalette #--input {
-    border: none;
-    background: $field;
-}
-
-CommandPalette #--input.--list-visible {
-    border: none;
-}
-
-CommandPalette #--results {
-    background: $surface;
-}
-
-CommandPalette CommandList {
-    background: $surface;
-    scrollbar-background: $surface;
-    scrollbar-color: $border-hi;
-}
-
-CommandPalette CommandList > .option-list--option-highlighted {
-    background: $block;
-    color: $text;
-    text-style: bold;
-}
-
-CommandPalette CommandList > .option-list--option-hover {
-    background: $block;
+    border-top: round $border-hi;
+    /* Two rows, not one: the border-top takes a row of its own, and a
+       height of 1 left the content box with nothing to draw in — the
+       whole footer (mode, session, hit rate) had been rendering as an
+       empty strip at the bottom of the screen. */
+    height: 2;
+    padding: 0 1;
 }

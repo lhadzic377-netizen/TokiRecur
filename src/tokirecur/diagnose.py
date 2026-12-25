@@ -14,6 +14,7 @@ the exact commands to fix it — no guessing.
 from __future__ import annotations
 
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -92,6 +93,34 @@ def cuda_driver_verdict(
     return driver < cuda_driver_floor(os_name), driver < CUDA_13_DRIVER
 
 
+def _windows_display_adapter_names() -> list[str]:
+    """All Windows display adapter names, including non-LLM adapters.
+
+    The hardware profile only keeps vendors that can host llama.cpp, so
+    a VM whose only adapter is "Microsoft Basic Display Adapter" looked
+    like a machine with no display hardware at all in doctor. WMI knows
+    the adapter is there; name it so the report can say it is not usable
+    for LLM offload rather than guessing CPU-only.
+    """
+    if not winproc.IS_WINDOWS:
+        return []
+    ps_exe = shutil.which("powershell") or shutil.which("pwsh") or "powershell.exe"
+    try:
+        proc = subprocess.run(
+            [
+                ps_exe, "-NoProfile", "-NonInteractive", "-Command",
+                "Get-CimInstance Win32_VideoController | "
+                "Select-Object -ExpandProperty Name",
+            ],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if proc.returncode != 0:
+        return []
+    return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+
+
 def _windows_gpu_hardware() -> dict[str, str | None]:
     """GPU hardware from Windows WMI, including ineligible adapters.
 
@@ -115,6 +144,14 @@ def _windows_gpu_hardware() -> dict[str, str | None]:
         gpus = []
     empty = {"backend": None, "name": None, "vram": None, "driver": None}
     if not gpus:
+        names = _windows_display_adapter_names()
+        if names:
+            return {
+                "backend": None,
+                "name": names[0],
+                "vram": None,
+                "driver": None,
+            }
         return empty
     eligible = [g for g in gpus if _gpu_eligible(g)]
     eligible.sort(key=lambda g: (g.shared_ram, -g.vram_gb))
@@ -140,23 +177,131 @@ def _windows_gpu_hardware() -> dict[str, str | None]:
     }
 
 
-def gpu_hardware() -> dict[str, str | None]:
-    """Detected GPU hardware: {"backend", "name", "vram", "driver"}."""
-    if sys.platform == "darwin":
-        return {"backend": "Metal", "name": "Apple GPU", "vram": None,
-                "driver": None}
+def _nvidia_gpu_rows() -> list[dict[str, Any]]:
+    """Every NVIDIA GPU nvidia-smi reports, extended query first.
+
+    Returns legacy-compatible fields ("name", "vram", "driver" as raw
+    nvidia-smi strings) plus index/uuid/free/compute capability. Any
+    CSV layout is accepted: older drivers or tests that answer with the
+    three-column legacy query still produce one row per GPU.
+    """
     nvidia = shutil.which("nvidia-smi")
-    if nvidia:
-        out = _run([nvidia, "--query-gpu=name,memory.total,driver_version",
-                    "--format=csv,noheader"])
-        if out:
-            parts = [p.strip() for p in out.splitlines()[0].split(",")]
-            return {
-                "backend": "CUDA",
-                "name": parts[0] if parts else None,
-                "vram": parts[1] if len(parts) > 1 else None,
-                "driver": parts[2] if len(parts) > 2 else None,
-            }
+    if not nvidia:
+        return []
+    queries = (
+        [nvidia, "--query-gpu=index,name,uuid,memory.total,memory.free,"
+         "driver_version,compute_cap", "--format=csv,noheader"],
+        [nvidia, "--query-gpu=name,memory.total,driver_version",
+         "--format=csv,noheader"],
+    )
+    rows: list[dict[str, Any]] = []
+    for argv in queries:
+        out = _run(argv)
+        if not out:
+            continue
+        for line in out.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            parts = [p.strip() for p in line.split(",")]
+            if len(parts) >= 7 and parts[0].isdigit():
+                def _val(index: int, cells: list[str] = parts) -> str | None:
+                    value = cells[index]
+                    return None if not value or value.upper() == "[N/A]" else value
+                rows.append({
+                    "index": int(parts[0]),
+                    "name": parts[1],
+                    "uuid": _val(2),
+                    "vram": _val(3),
+                    "vram_free": _val(4),
+                    "driver": _val(5),
+                    "compute_capability": _val(6),
+                })
+            elif len(parts) >= 2 and parts[0]:
+                rows.append({
+                    "index": len(rows),
+                    "name": parts[0],
+                    "uuid": None,
+                    "vram": parts[1] if parts[1].upper() != "[N/A]" else None,
+                    "vram_free": None,
+                    "driver": (parts[2] if len(parts) > 2
+                               and parts[2].upper() != "[N/A]" else None),
+                    "compute_capability": None,
+                })
+        if rows:
+            break
+    return rows
+
+
+def _mib_cell_value(cell: str | None) -> float | None:
+    """MiB value from a raw nvidia-smi cell like '23034 MiB' or '23034'."""
+    if not cell:
+        return None
+    raw = cell.strip()
+    if raw.upper() == "[N/A]":
+        return None
+    raw = re.sub(r"(?i)\s*mib\s*$", "", raw).strip()
+    try:
+        return float(raw)
+    except ValueError:
+        return None
+
+
+def gpu_hardware() -> dict[str, Any]:
+    """Detected GPU hardware.
+
+    Legacy keys ("backend", "name", "vram", "driver") describe the first
+    GPU and are kept for existing callers. ``gpus``, ``count``,
+    ``vram_total`` and ``vram_total_gb`` describe every GPU on the box.
+    """
+    if sys.platform == "darwin":
+        from .hardware import _enumerate_gpus_macos, _total_ram_gb
+
+        try:
+            gpus = _enumerate_gpus_macos()
+        except Exception:
+            gpus = []
+        total = _total_ram_gb()
+        vram = f"{total:.0f} GB unified memory" if total >= 1 else None
+        name = gpus[0].name if gpus else "Apple GPU"
+        return {"backend": "Metal", "name": name, "vram": vram,
+                "driver": None}
+    rows = _nvidia_gpu_rows()
+    if rows:
+        gpus: list[dict[str, Any]] = []
+        total_mib = 0.0
+        for row in rows:
+            mib = _mib_cell_value(row.get("vram"))
+            free_mib = _mib_cell_value(row.get("vram_free"))
+            if mib is not None:
+                total_mib += mib
+            gpus.append({
+                "index": row.get("index"),
+                "name": row.get("name"),
+                "vram": row.get("vram"),
+                "vram_gb": round(mib / 1024.0, 2) if mib is not None else None,
+                "vram_free": row.get("vram_free"),
+                "vram_free_gb": (
+                    round(free_mib / 1024.0, 2)
+                    if free_mib is not None else None
+                ),
+                "driver": row.get("driver"),
+                "uuid": row.get("uuid"),
+                "compute_capability": row.get("compute_capability"),
+            })
+        first = gpus[0]
+        return {
+            "backend": "CUDA",
+            "name": first["name"],
+            "vram": first["vram"],
+            "driver": first["driver"],
+            "gpus": gpus,
+            "count": len(gpus),
+            "vram_total": (
+                f"{int(round(total_mib))} MiB" if total_mib else None
+            ),
+            "vram_total_gb": round(total_mib / 1024.0, 2) if total_mib else None,
+        }
     if winproc.IS_WINDOWS:
         # WMI knows AMD/Intel even without any vendor tool installed,
         # and it agrees with the hardware profile (AMD → Vulkan, Intel
@@ -376,6 +521,90 @@ def _dll_on_path(*prefixes: str) -> bool:
         except OSError:
             continue
     return False
+
+
+_MSVC_RUNTIME_DLLS = (
+    "vcruntime140.dll",
+    "vcruntime140_1.dll",
+    "msvcp140.dll",
+)
+
+
+def _msvc_runtime_search_dirs(
+    binary: str | os.PathLike[str] | None = None,
+) -> list[Path]:
+    dirs: list[Path] = []
+    if binary:
+        try:
+            dirs.append(Path(binary).resolve().parent)
+        except OSError:
+            dirs.append(Path(binary).parent)
+    root = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
+    dirs.append(Path(root) / "System32")
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        entry = entry.strip().strip('"')
+        if entry:
+            dirs.append(Path(entry))
+    return dirs
+
+
+def msvc_runtime_missing(
+    binary: str | os.PathLike[str] | None = None,
+    *,
+    dirs: list[Path] | tuple[Path, ...] | None = None,
+) -> list[str]:
+    """Core MSVC 2015-2022 x64 runtime DLLs missing from the DLL search path.
+
+    llama.cpp's Windows builds (CPU included) link the Visual C++ runtime.
+    A clean Windows Server image has no ``vcruntime140*.dll`` or
+    ``msvcp140.dll``, so the executable exits with STATUS_DLL_NOT_FOUND
+    before writing a single log line.
+    """
+    search = list(dirs) if dirs is not None else _msvc_runtime_search_dirs(binary)
+    available: set[str] = set()
+    for directory in search:
+        try:
+            if directory.is_dir():
+                available.update(name.lower() for name in os.listdir(directory))
+        except OSError:
+            continue
+    return [name for name in _MSVC_RUNTIME_DLLS if name.lower() not in available]
+
+
+def msvc_runtime_arch() -> str:
+    machine = platform.machine().lower()
+    return "arm64" if machine in ("arm64", "aarch64") else "x64"
+
+
+def msvc_runtime_download_url() -> str:
+    return (
+        "https://aka.ms/vs/17/release/"
+        f"vc_redist.{msvc_runtime_arch()}.exe"
+    )
+
+
+def windows_dll_load_failure_hint(
+    code: int | None,
+    binary: str | os.PathLike[str] | None = None,
+) -> str | None:
+    """Actionable text for STATUS_DLL_NOT_FOUND, or None for other errors."""
+    if not winproc.IS_WINDOWS or not winproc.is_dll_not_found_exit(code):
+        return None
+    missing = msvc_runtime_missing(binary)
+    arch = msvc_runtime_arch()
+    url = msvc_runtime_download_url()
+    if missing:
+        detail = f"Microsoft Visual C++ runtime missing ({', '.join(missing)})"
+    else:
+        detail = (
+            "a required Windows DLL was not found (the Visual C++ runtime "
+            "is present, so the backend files may be incomplete)"
+        )
+    return (
+        f"{detail}. Install the Microsoft Visual C++ 2015-2022 "
+        f"Redistributable ({arch}) from {url}, reopen your terminal, then "
+        f"retry (exit code {code} / 0xC0000135)."
+    )
 
 
 def _glob_any(dirs: list[str] | tuple[str, ...],
@@ -833,6 +1062,13 @@ def describe_gpu(spec=None) -> str:
     parts = [st["backend"]]
     if st["device"]:
         parts.append(st["device"])
+    devices = st.get("devices") or []
+    if devices:
+        label = "+".join(devices)
+        if label != st.get("device"):
+            parts.append(label)
+    if st.get("split"):
+        parts.append(f"{st['split']} split")
     if st["layers"]:
         parts.append(f"offloaded {st['layers']} layers")
     return " · ".join(parts)
@@ -869,18 +1105,65 @@ def run() -> str:
     lines = [f"terminal: {terminal_profile().label}"]
     hw = gpu_hardware()
     if hw["backend"]:
-        bits = [hw["backend"], hw["name"] or "unknown device"]
-        if hw["vram"]:
-            bits.append(hw["vram"])
-        if hw["driver"]:
-            bits.append(f"driver {hw['driver']}")
-        lines.append("gpu: " + " · ".join(bits))
+        gpus = hw.get("gpus") or []
+        if len(gpus) > 1:
+            first = gpus[0]
+            name = first.get("name") or hw["name"] or "unknown device"
+            bits = [hw["backend"], f"{len(gpus)} × {name}"]
+            if hw.get("vram_total") or hw.get("vram"):
+                bits.append(f"{hw.get('vram_total') or hw['vram']} total")
+            if hw["driver"]:
+                bits.append(f"driver {hw['driver']}")
+            lines.append("gpu: " + " · ".join(bits))
+            prefix = "CUDA" if hw["backend"] == "CUDA" else hw["backend"]
+            for i, gpu in enumerate(gpus):
+                idx = gpu.get("index")
+                dev = f"{prefix}{idx if idx is not None else i}"
+                bits = [dev, gpu.get("name") or "unknown device"]
+                if gpu.get("vram"):
+                    mem = str(gpu["vram"])
+                    if gpu.get("vram_free"):
+                        mem += f" ({gpu['vram_free']} free)"
+                    bits.append(mem)
+                if gpu.get("compute_capability"):
+                    bits.append(f"compute {gpu['compute_capability']}")
+                if gpu.get("nvlink") is True:
+                    bits.append("NVLink")
+                lines.append("gpu " + str(i) + ": " + " · ".join(bits))
+            topo = next(
+                (g.get("topology") for g in gpus if g.get("topology")), None,
+            )
+            if topo:
+                lines.append(f"gpu topology: {topo}")
+        else:
+            bits = [hw["backend"], hw["name"] or "unknown device"]
+            if hw["vram"]:
+                bits.append(hw["vram"])
+            if hw["driver"]:
+                bits.append(f"driver {hw['driver']}")
+            lines.append("gpu: " + " · ".join(bits))
     elif hw.get("name"):
-        lines.append(
-            f"gpu: {hw['name']} (present, not used for LLM offload)"
-        )
+        name = hw["name"]
+        if "basic display adapter" in name.lower():
+            lines.append(
+                f"gpu: {name} (CPU-only; no vendor GPU driver installed)"
+            )
+        else:
+            lines.append(
+                f"gpu: {name} (present, not used for LLM offload)"
+            )
     else:
         lines.append("gpu: none detected (CPU-only machine?)")
+    if winproc.IS_WINDOWS:
+        missing_runtime = msvc_runtime_missing()
+        if missing_runtime:
+            lines.append(
+                "vc++ runtime: missing "
+                f"{', '.join(missing_runtime)} - install "
+                f"{msvc_runtime_download_url()}"
+            )
+        else:
+            lines.append("vc++ runtime: present")
     if hw["backend"] == "CUDA":
         os_name = "ubuntu" if sys.platform.startswith("linux") else "windows"
         too_old, _ = cuda_driver_verdict(driver_version(), os_name)
@@ -896,11 +1179,26 @@ def run() -> str:
 
     builds = installed_build()
     state = builds["state_bin"]
+    state_kind = None
     if state:
-        kind = binary_backend(state)
-        note = f"  (build: {kind})" if kind else ""
-        note += _runtime_note(kind, state)
+        state_kind = binary_backend(state)
+        note = f"  (build: {state_kind})" if state_kind else ""
+        note += _runtime_note(state_kind, state)
         lines.append(f"llama-server (state bin): {state}{note}")
+        if sys.platform == "darwin" and state_kind == "Metal":
+            out = _run([state, "--list-devices"])
+            device = next(
+                (line.strip() for line in (out or "").splitlines()
+                 if re.search(r"\bMTL\d+\b", line)),
+                "",
+            )
+            if device:
+                lines.append(f"metal: {device}")
+            else:
+                lines.append(
+                    "metal: no MTL device enumerated — Metal build runs "
+                    "on CPU (use TOKI_NGL=0 or --device none)"
+                )
     else:
         lines.append("llama-server (state bin): not installed")
     if builds["registry"]:
@@ -1173,7 +1471,7 @@ def backend_wedged(base_url: str, *, gap: float = 60.0) -> str | None:
 
     def sample() -> list[tuple] | None:
         try:
-            r = httpx.get(f"{base_url.rstrip('/')}/slots", timeout=2.0)
+            r = httpx.get(f"{base_url.rstrip('/')}/slots", timeout=2.0, trust_env=False)
             r.raise_for_status()
             slots = r.json()
         except Exception:

@@ -88,6 +88,19 @@ class TestDshLogOwnerOnly:
         if os.name == "posix":
             assert log_path.stat().st_mode & 0o777 == 0o600
 
+    def test_open_works_when_fchmod_is_missing(self, tmp_path, monkeypatch):
+        """Python 3.12 on Windows has no os.fchmod; opening must not raise."""
+        import tokirecur.selector as sel
+
+        monkeypatch.delattr(sel.os, "fchmod", raising=False)
+        log_path = tmp_path / "dsh-web.log"
+        f = sel._open_dsh_log(str(log_path))
+        try:
+            f.write(b"ok\n")
+        finally:
+            f.close()
+        assert log_path.read_bytes() == b"ok\n"
+
 
 class TestTarExtractionFallback:
     """On stock LTS Python (< 3.10.12 / 3.11.4) filter='data' raises

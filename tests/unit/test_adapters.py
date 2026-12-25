@@ -417,7 +417,10 @@ def test_pulling_an_adapter_repo_installs_it_on_the_installed_target(
     fetched.write_bytes(b"x")
 
     class FakeApi:
-        def __init__(self, endpoint=None):
+        # hub_options() adds token=False for non-official endpoints so
+        # a local Hub login is never sent to a mirror; the stub has to
+        # accept that option or the test fails whenever HF_ENDPOINT is set.
+        def __init__(self, endpoint=None, token=None):
             pass
 
         def list_repo_files(self, _repo):

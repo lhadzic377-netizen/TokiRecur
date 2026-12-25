@@ -228,7 +228,9 @@ def _active_vision_stack() -> dict | None:
         if not port:
             continue
         try:
-            response = httpx.get(f"http://127.0.0.1:{port}/health", timeout=2.0)
+            response = httpx.get(
+                f"http://127.0.0.1:{port}/health", timeout=2.0, trust_env=False,
+            )
             if response.status_code != 200:
                 continue
         except Exception:
@@ -263,7 +265,7 @@ async def _caption_image(data_url: str, stack: dict) -> str | None:
     import httpx
 
     try:
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx.AsyncClient(timeout=120.0, trust_env=False) as client:
             response = await client.post(
                 f"http://127.0.0.1:{stack['llama_port']}/v1/chat/completions",
                 json={
